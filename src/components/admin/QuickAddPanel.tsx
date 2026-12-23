@@ -82,6 +82,7 @@ export function QuickAddPanel() {
         const newObj: StageObject = {
             id: `proc_${venue.id}_${crypto.randomUUID().slice(0, 8)}`,
             model_path: procPath(venue.id),
+            receiveLed: true,
             material_id: 'matteGray', // 場館主體材質(可在物件材質面板更換/微調);霧面不反光,避免完美渲染過曝
             type: 'venues',
             name: venue.name,
@@ -102,9 +103,10 @@ export function QuickAddPanel() {
                                 key={v.id}
                                 onClick={() => handleAddProcVenue(v)}
                                 title={v.description}
-                                className="w-full text-left bg-gray-800 hover:bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm text-white"
+                                className="w-full text-left min-h-12 bg-gray-800 hover:bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm text-white"
                             >
                                 {v.name}
+                                <span className="block mt-1 text-xs text-gray-400">{v.description}</span>
                             </button>
                         ))}
                     </div>

@@ -170,6 +170,7 @@ export default function LandingPage() {
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4 text-sm text-gray-500">
                 <span>{projects.length} 個專案</span>
+                <Link href="/v2" className="text-lime-300 hover:underline">2.0 快速預覽</Link>
                 <Link href="/free-test" className="underline hover:text-gray-300">專案管理</Link>
                 <Link href="/video-progress" className="underline hover:text-gray-300">影像進度列表</Link>
               </div>

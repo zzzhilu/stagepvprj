@@ -1,3 +1,4 @@
+import { useLedReceiver } from './LedFieldProvider';
 import { StageObject, useStore } from '@/store/useStore';
 import * as THREE from 'three';
 import { createMaterial, createPerfectMaterial, applyMaterialOverrides, MATERIAL_LIBRARY } from '@/lib/materials';
@@ -6,7 +7,8 @@ import { setPlanarReflection } from '@/lib/planar-reflection';
 import type { MaterialId } from '@/lib/materials';
 import { useMemo, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { getProceduralVenue } from '@/lib/procedural';
-import { buildVenue, disposeVenue } from '@/lib/procedural/build';
+import { useFrame } from '@react-three/fiber';
+import { getChairGeometry, getDistantChair, buildVenue, disposeVenue } from '@/lib/procedural/build';
 
 /** 功能材質(LED/投影)有自己的渲染路徑,不套用參數微調(與 MaterialPanel 一致) */
 const SPECIAL_MATERIALS: MaterialId[] = ['emissive', 'emissiveMesh', 'projectionScreen'];
@@ -76,6 +78,9 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
     }, [built, renderMode, perfectRenderEnabled]);
     useEffect(() => () => { fixedMaterials.forEach(m => m.dispose()); }, [fixedMaterials]);
 
+    const surfaces = useMemo(() => [mainMaterial, ...fixedMaterials.values()], [mainMaterial, fixedMaterials]);
+    useLedReceiver(!!object.receiveLed && renderMode === 'beauty', surfaces);
+
     const materialFor = (id: MaterialId | null) => (id ? fixedMaterials.get(id) : mainMaterial);
 
     // 材質面板微調(顏色/粗糙度/金屬度/反射…):就地 mutate 主材質,與 GLB 物件同一套邏輯,滑桿即時反映
@@ -124,6 +129,20 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
     }, [built, fixedMaterials]);
     // InstancedMesh.dispose() 只釋放實例緩衝;椅子幾何為共用單例,不在此釋放
     useEffect(() => () => { seatMeshes.forEach(m => m.dispose()); }, [seatMeshes]);
+
+    // Conservative whole-bank LOD. Keep the original geometry for close views and final quality.
+    const eye = useMemo(() => new THREE.Vector3(), []);
+    useFrame(({ camera }) => {
+        if (!groupRef.current || !seatMeshes.length) return;
+        camera.getWorldPosition(eye);
+        groupRef.current.worldToLocal(eye);
+        for (const mesh of seatMeshes) {
+            if (!mesh.boundingBox) mesh.computeBoundingBox();
+            const threshold = mesh.geometry === getChairGeometry() ? 16 : 13;
+            mesh.geometry = !perfectRenderEnabled && renderMode === 'beauty' &&
+                mesh.boundingBox!.distanceToPoint(eye) > threshold ? getDistantChair() : getChairGeometry();
+        }
+    });
 
     const inst = object.instances[0] || { pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
 

@@ -85,6 +85,8 @@ export function ObjectInspector() {
     const setTransformMode = useStore((state) => state.setTransformMode);
     const updateObjectTransform = useStore((state) => state.updateObjectTransform);
 
+    const spill = useStore(s => s.ledSpillIntensity);
+    const setSpill = useStore(s => s.setLedSpillIntensity);
     const selectedObject = stageObjects.find(o => o.id === selectedObjectId);
 
     if (stageObjects.length === 0) {
@@ -140,6 +142,28 @@ export function ObjectInspector() {
                 </div>
             </div>
 
+            {selectedObject && selectedObject.model_path !== '__projection_screen__' &&
+                !['emissive','emissiveMesh','projectionScreen'].includes(selectedObject.material_id) && ['venues','stage','moving_prop','prop','band'].includes(selectedObject.type) && (
+                <div>
+                <label className="flex items-center gap-3 min-h-12 px-3 py-2 bg-slate-900 rounded-lg text-sm text-white cursor-pointer">
+                    <input type="checkbox" className="size-5 accent-cyan-400"
+                        checked={!!selectedObject.receiveLed}
+                        onChange={e => updateObject(selectedObject.id, { receiveLed: e.target.checked })} />
+                    <span>接收 LED 分區溢光
+                        <small className="block text-gray-400">一般與完美渲染 · 強度沿用 LED 溢光</small>
+                    </span>
+                </label>
+                {selectedObject.receiveLed && (
+                    <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-300">
+                        全場溢光
+                        <input type="range" min={0} max={3} step={0.1} value={spill}
+                            className="min-w-0 flex-1 h-8 accent-cyan-400"
+                            onChange={e => setSpill(Number(e.target.value))} />
+                        <output>{spill.toFixed(1)}×</output>
+                    </label>
+                )}
+                </div>
+            )}
             {/* Selected Object Details */}
             {selectedObject?.planarReflector && (() => {
                 const b = objectBounds[selectedObject.id];

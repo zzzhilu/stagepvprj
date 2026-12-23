@@ -2,6 +2,7 @@
 
 import { Canvas, useThree } from '@react-three/fiber';
 import { Preload } from '@react-three/drei';
+import { LedFieldProvider } from './LedFieldProvider';
 import { SceneGraph } from './SceneGraph';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
@@ -22,14 +23,14 @@ function LoadingFallback() {
 // 此元件專責:rigValues 變化時 invalidate,確保 demand frameloop 下拖機關滑桿畫面即時更新。
 // 精簡模式 60fps 鎖幀:frameloop 維持 demand,由此驅動器以固定 60Hz invalidate——
 // 穩定 60fps 且高刷新率螢幕(144Hz)不會超跑浪費。
-function LiteModeDriver() {
+function LiteModeDriver({ active }: { active: boolean }) {
     const invalidate = useThree((state) => state.invalidate);
     const liteMode = useStore((state) => state.liteMode);
     useEffect(() => {
-        if (!liteMode) return;
+        if (!liteMode || !active) return;
         const id = setInterval(() => invalidate(), 1000 / 60);
         return () => clearInterval(id);
-    }, [liteMode, invalidate]);
+    }, [liteMode, active, invalidate]);
     return null;
 }
 
@@ -84,7 +85,6 @@ export default function Scene() {
     const perfectRenderEnabled = useStore((state) => state.perfectRenderEnabled);
     const cameraStreamActive = useStore((state) => state.cameraStreamActive);
     const paperFigureMode = useStore((state) => state.paperFigureMode);
-    const paperFigures = useStore((state) => state.paperFigures);
     const walkMode = useStore((state) => state.walkMode);
 
     // Check if active content is a video.
@@ -103,9 +103,12 @@ export default function Scene() {
         !!activeGDriveVideo;
 
     // Use 'always' frameloop when video is playing, recording, Gizmo, Perfect Render, walk mode, or paper figures exist
-    const hasPaperFigures = paperFigures.length > 0;
     const liteMode = useStore((state) => state.liteMode);
-    const frameloop = liteMode ? 'demand' : ((isVideoActive && videoPlaying) || cameraStreamActive || isRecordingMode || gizmoEnabled || perfectRenderEnabled || paperFigureMode || walkMode ? 'always' : 'demand'); // 精簡模式鎖 60fps(LiteModeDriver 驅動) // 攝影機/螢幕直播需逐幀更新 // [效能] hasPaperFigures 移出:紙片人無逐幀動畫,demand 下照常顯示,避免永久 60fps
+    const animatedScreen = useStore(s => s.stageObjects.some(o => o.model_path === '__projection_screen__' &&
+        (!s.liteMode || s.liteModeKeepIds.includes(o.id))));
+    const live = (liteMode && animatedScreen) || (isVideoActive && videoPlaying) || activeContent?.type === 'gif' || cameraStreamActive ||
+        isRecordingMode || gizmoEnabled || perfectRenderEnabled || paperFigureMode || walkMode;
+    const frameloop = !liteMode && live ? 'always' : 'demand';
 
     // 行動裝置畫質降載開關:只在「手機/平板」生效,桌機維持完整畫質。
     // 裝置類型一個 session 內不變,故只在掛載時判定一次(Scene 為 ssr:false,僅 client 執行)。
@@ -129,9 +132,9 @@ export default function Scene() {
             <color attach="background" args={['#000']} />
 
             <Suspense fallback={<LoadingFallback />}>
-                <SceneGraph />
+                <LedFieldProvider><SceneGraph /></LedFieldProvider>
                 <RigInvalidator />
-                <LiteModeDriver />
+                <LiteModeDriver active={live} />
             </Suspense>
 
             <Preload all />

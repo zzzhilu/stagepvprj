@@ -144,6 +144,20 @@ function band(tb: TriBuilder, inner: Vec2[], outer: Vec2[], y0: number, y1: numb
 
 // ───────────────────────── 椅子 ─────────────────────────
 
+let distantChair: THREE.BufferGeometry | undefined;
+
+// Two double-sided planes preserve the seat and tilted back silhouettes at distance.
+export function getDistantChair() {
+    if (!distantChair) {
+        const seat = new THREE.PlaneGeometry(.46, .42).rotateX(-Math.PI / 2).translate(0, .46, -.02);
+        const back = new THREE.PlaneGeometry(.46, .45).rotateX(-.1).translate(0, .68, .2);
+        distantChair = mergeGeometries([seat, back])!;
+        seat.dispose();
+        back.dispose();
+    }
+    return distantChair;
+}
+
 let chairGeometry: THREE.BufferGeometry | null = null;
 
 /** 共用椅子幾何(面向 -z,椅背在 +z)。模組級單例,所有場館共用,不 dispose。 */
@@ -291,6 +305,8 @@ function buildPart(part: ProcPart, seatMatrices: THREE.Matrix4[] | null): THREE.
     switch (part.kind) {
         case 'box': {
             const g = new THREE.BoxGeometry(...part.size).toNonIndexed();
+            if (part.rotX) g.rotateX(part.rotX);
+            if (part.rotZ) g.rotateZ(part.rotZ);
             if (part.rotY) g.rotateY(part.rotY);
             g.translate(...part.center);
             return g;

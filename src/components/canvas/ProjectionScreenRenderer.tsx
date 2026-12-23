@@ -226,6 +226,18 @@ export const ProjectionScreenRenderer = forwardRef<THREE.Group, {
         }
     }, [renderMode]);
 
+    // World transform
+    const worldTransform = useMemo(
+        () => computeWorldTransform(object, stageObjects),
+        [object, stageObjects]
+    );
+
+    const motion = useMemo(() => {
+        const targetRot = new THREE.Euler(...worldTransform.rot);
+        return { targetPos: new THREE.Vector3(...worldTransform.pos), targetRot,
+            targetQuat: new THREE.Quaternion().setFromEuler(targetRot), currentQuat: new THREE.Quaternion() };
+    }, [worldTransform]);
+
     // Update time uniform in the shader each frame
     useFrame((state, delta) => {
         if (!groupRef.current) return;
@@ -238,8 +250,7 @@ export const ProjectionScreenRenderer = forwardRef<THREE.Group, {
         }
 
         // -- Smooth position / rotation lerp --
-        const targetPos = new THREE.Vector3(...worldTransform.pos);
-        const targetRot = new THREE.Euler(...worldTransform.rot);
+        const { targetPos, targetRot, targetQuat, currentQuat } = motion;
 
         if (!isInitialized.current) {
             currentPos.current.copy(targetPos);
@@ -257,11 +268,11 @@ export const ProjectionScreenRenderer = forwardRef<THREE.Group, {
         currentPos.current.lerp(targetPos, lerpFactor);
         groupRef.current.position.copy(currentPos.current);
 
-        const currentQuat = new THREE.Quaternion().setFromEuler(currentRot.current);
-        const targetQuat = new THREE.Quaternion().setFromEuler(targetRot);
+        currentQuat.setFromEuler(currentRot.current);
         currentQuat.slerp(targetQuat, lerpFactor);
         groupRef.current.quaternion.copy(currentQuat);
         currentRot.current.setFromQuaternion(currentQuat);
+        if (distance > .0001 || 1 - Math.abs(currentQuat.dot(targetQuat)) > 1e-10) state.invalidate();
     });
 
     // Apply envMap
@@ -276,12 +287,6 @@ export const ProjectionScreenRenderer = forwardRef<THREE.Group, {
             mat.needsUpdate = true;
         }
     }, [material, envMap, perfectRenderEnabled, renderMode]);
-
-    // World transform
-    const worldTransform = useMemo(
-        () => computeWorldTransform(object, stageObjects),
-        [object, stageObjects]
-    );
 
     // Scale: [width, height, 1 (ignored)]
     const scaleW = worldTransform.scale[0];

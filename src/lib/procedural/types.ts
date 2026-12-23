@@ -27,6 +27,8 @@ export interface BoxPart extends PartBase {
     kind: 'box';
     center: Vec3;        // 方塊中心
     size: Vec3;          // [寬 x, 高 y, 深 z]
+    rotX?: number;
+    rotZ?: number;
     rotY?: number;       // 繞 Y 軸旋轉(弧度)
 }
 

@@ -1,0 +1,80 @@
+"""Run from project root with Python Playwright and local Chrome. No network or account."""
+import pathlib
+import subprocess
+from playwright.sync_api import sync_playwright
+
+root = pathlib.Path.cwd()
+files = {}
+for name in ('led-field', 'shader-patch', 'planar-reflection'):
+    files['/' + name] = subprocess.check_output([
+        'node', '-e', """const ts=require('typescript');
+        process.stdout.write(ts.transpileModule(require('fs').readFileSync(process.argv[1],'utf8'),
+          {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText)""",
+        str(root / 'src/lib' / (name + '.ts'))
+    ])
+for name in ('three.module.js', 'three.core.js'):
+    files['/' + name] = (root / 'node_modules/three/build' / name).read_bytes()
+
+def route(request):
+    key = request.request.url.split('test.invalid')[-1]
+    if key == '/':
+        request.fulfill(content_type='text/html', body='<script type="importmap">{"imports":{"three":"/three.module.js"}}</script>')
+    elif key in files:
+        request.fulfill(content_type='application/javascript', body=files[key])
+    else:
+        request.abort()
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(channel='chrome', headless=True, args=['--enable-unsafe-swiftshader'])
+    page = browser.new_page()
+    page.route('**/*', route)
+    page.on('console', lambda msg: print(msg.text[:1500]) if msg.type == 'error' else None)
+    page.goto('https://test.invalid/')
+    result = page.evaluate("""async () => {
+        const T = await import('three');
+        const {LedField} = await import('/led-field');
+        const {setPlanarReflection} = await import('/planar-reflection');
+        const gl = new T.WebGLRenderer();
+        gl.setSize(128,64);
+        const field = new LedField();
+        const src = new T.DataTexture(new Uint8Array([255,0,0,255,0,0,255,255]),2,1);
+        src.needsUpdate=true;
+        const group = new T.Group();
+        group.position.z=1;
+        const bounds=new T.Box3(new T.Vector3(-4,-2,0),new T.Vector3(4,2,0));
+        field.sources.add({map:src,group,bounds});
+        const mat=new T.MeshPhysicalMaterial();
+        setPlanarReflection(mat,true);
+        const release=field.bind(mat);
+        const scene=new T.Scene();
+        scene.add(new T.Mesh(new T.PlaneGeometry(8,4),mat));
+        const cam=new T.OrthographicCamera(-4,4,2,-2,.1,10);
+        cam.position.z=4;
+        const target=new T.WebGLRenderTarget(128,64);
+        gl.setRenderTarget(target);
+        function sample(power) {
+            field.update(gl,power);
+            if(gl.getRenderTarget()!==target || !gl.autoClear) throw Error('renderer state');
+            gl.render(scene,cam);
+            return [24,104].map(x=>{
+                const px=new Uint8Array(4);
+                gl.readRenderTargetPixels(target,x,32,1,1,px);
+                return Array.from(px).slice(0,3);
+            });
+        }
+        const on=sample(1),off=sample(0);
+        src.offset.x=.5;src.repeat.x=.5;
+        const crop=sample(1);
+        group.visible=false;
+        const hidden=sample(1);
+        group.visible=true;
+        release();
+        return {on,off,crop,hidden,disabled:sample(1)};
+    }""")
+    print(result)
+    a,b = result['on']
+    assert a[0] > a[2] and b[2] > b[0]
+    assert all(rgb[2] > rgb[0] for rgb in result['crop'])
+    for k in ['off','hidden','disabled']:
+        assert result[k] == [[0,0,0],[0,0,0]]
+    browser.close()

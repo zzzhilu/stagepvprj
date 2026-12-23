@@ -4,13 +4,14 @@ import * as THREE from 'three';
 import { createMaterial, createPerfectMaterial, MATERIAL_LIBRARY, createMeshLEDAlphaMap, applyMaterialOverrides } from '@/lib/materials';
 import { useMemo, useEffect, useState, useRef, forwardRef } from 'react';
 import { globalVideoElement } from './VideoManager';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { parseGIF, decompressFrames } from 'gifuct-js';
 import { rigDelta, rigVisibility, addVec3 } from '@/lib/rig-utils';
 import { collectSceneMeshes, meshMatrixInScene } from '@/lib/node-transform';
 import { getObjectDisplayName } from '@/lib/object-utils';
 import { applyParallaxEnvMap } from '@/lib/parallax-envmap';
 import { REFLECT_LAYER } from '@/lib/reflect-layer';
+import { useLedReceiver, useLedSource } from './LedFieldProvider';
 import { setPlanarReflection } from '@/lib/planar-reflection';
 
 // [效能] useFrame 每幀重用的臨時物件(單執行緒,跨實例共享安全);消除每幀 new 造成的 GC 卡頓
@@ -77,11 +78,15 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
     envMap?: THREE.CubeTexture | THREE.Texture | null;
 }>(({ object, onClick, envMap }, forwardedRef) => {
     const renderMode = useStore((state) => state.renderMode);
-    const contentTextures = useStore((state) => state.contentTextures);
-    const activeContentId = useStore((state) => state.activeContentId);
+    // Only emissive surfaces consume playback. Never decode GIFs or allocate video
+    // textures for every truss, instrument and wall when the signal changes.
+    const usesSignal = object.material_id === 'emissive' || object.material_id === 'emissiveMesh';
+    const invalidate = useThree(s => s.invalidate);
+    const activeTexture = useStore(s => usesSignal && s.activeContentId
+        ? s.contentTextures.find(t => t.id === s.activeContentId) ?? null : null);
     const stageObjects = useStore((state) => state.stageObjects);
     const floorPlanTextureUrl = useStore((state) => state.floorPlanTextureUrl);
-    const cameraStreamActive = useStore((state) => state.cameraStreamActive);
+    const cameraStreamActive = useStore((state) => usesSignal && state.cameraStreamActive);
     const setHoveredObjectName = useStore((state) => state.setHoveredObjectName);
     const cameraStreamMode = useStore((state) => state.cameraStreamMode);
     const screenCropRatio = useStore((state) => state.screenCropRatio);
@@ -122,18 +127,6 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
     // Use useGLTF hook with Draco decoder path
     const gltfData = useGLTF(object.model_path, 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
 
-    // Get active texture for emissive materials (using selected content)
-    const activeTexture = useMemo(() => {
-        if (activeContentId) {
-            const selected = contentTextures.find(t => t.id === activeContentId);
-            if (selected) {
-                console.log('Active texture selected:', selected);
-                return selected;
-            }
-        }
-        return null;
-    }, [contentTextures, activeContentId]);
-
     // Create and manage video texture using global video element
     // Supports both content videos AND camera stream
     useEffect(() => {
@@ -148,15 +141,17 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
             return;
         }
 
+        let element: HTMLVideoElement | null = null;
         let currentTexture: THREE.VideoTexture | null = null;
         let onSeeked: (() => void) | null = null;
         let onTimeUpdate: (() => void) | null = null;
 
         // Wait for global video element to be available
         const checkVideo = setInterval(() => {
-            if (globalVideoElement && globalVideoElement.readyState >= 1) {
+            if (globalVideoElement && globalVideoElement.readyState >= 2) {
                 clearInterval(checkVideo);
-                const texture = new THREE.VideoTexture(globalVideoElement);
+                element = globalVideoElement;
+                const texture = new THREE.VideoTexture(element);
                 texture.colorSpace = THREE.SRGBColorSpace;
                 texture.wrapS = THREE.ClampToEdgeWrapping;
                 texture.wrapT = THREE.ClampToEdgeWrapping;
@@ -164,19 +159,21 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
                 texture.magFilter = THREE.LinearFilter;
                 texture.flipY = false;
 
+                texture.needsUpdate = true;
                 setVideoTexture(texture);
                 currentTexture = texture;
 
                 // Force update on seek or manual time change when paused (content videos only)
                 if (!cameraStreamActive) {
                     onSeeked = () => {
-                        if (currentTexture && globalVideoElement?.paused) {
+                        invalidate();
+                        if (currentTexture && element?.paused) {
                             currentTexture.needsUpdate = true;
                         }
                     };
                     
                     onTimeUpdate = () => {
-                        if (currentTexture && globalVideoElement?.paused) {
+                        if (currentTexture && element?.paused) {
                             currentTexture.needsUpdate = true;
                         }
                     };
@@ -191,11 +188,11 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
 
         return () => {
             clearInterval(checkVideo);
-            if (onSeeked && globalVideoElement) {
-                globalVideoElement.removeEventListener('seeked', onSeeked);
+            if (onSeeked && element) {
+                element.removeEventListener('seeked', onSeeked);
             }
-            if (onTimeUpdate && globalVideoElement) {
-                globalVideoElement.removeEventListener('timeupdate', onTimeUpdate);
+            if (onTimeUpdate && element) {
+                element.removeEventListener('timeupdate', onTimeUpdate);
             }
             if (currentTexture) {
                 currentTexture.dispose();
@@ -204,7 +201,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
             }
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTexture?.type, activeTexture?.file_path, cameraStreamActive]);
+    }, [activeTexture?.type, activeTexture?.file_path, cameraStreamActive, invalidate]);
 
     // Create static image texture (for non-GIF images)
     const imageTexture = useMemo(() => {
@@ -219,8 +216,8 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
         console.log('Loading image texture from:', url);
         const texture = new THREE.TextureLoader().load(
             url,
-            (tex) => {
-                console.log('Image texture loaded successfully', tex);
+            () => {
+                invalidate();
             },
             undefined,
             (err) => {
@@ -237,7 +234,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
 
         globalImageTextureCache[url] = texture;
         return texture;
-    }, [activeTexture?.type, activeTexture?.file_path]);
+    }, [activeTexture?.type, activeTexture?.file_path, invalidate]);
 
     // Animated GIF texture using gifuct-js decoder
     // Decodes GIF binary → pre-renders all frames → plays back at correct timing
@@ -415,6 +412,10 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
         if (!cameraStreamActive && activeTexture?.targetNodeId && activeTexture.targetNodeId !== object.id) {
             return null;
         }
+        // Each LED already owns its VideoTexture. Cloning it registers a second
+        // requestVideoFrameCallback and a second GPU source for the same frame.
+        if ((rawTextureMap as THREE.VideoTexture).isVideoTexture ||
+            (rawTextureMap as THREE.CanvasTexture).isCanvasTexture) return rawTextureMap;
         const cloned = rawTextureMap.clone();
         cloned.needsUpdate = true; // 換源時上傳一次即可
         return cloned;
@@ -423,7 +424,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
     // dispose 舊 clone,避免 texture 物件累積
     useEffect(() => {
         const t = textureMap;
-        return () => { t?.dispose(); };
+        return () => { if (t && !(t as THREE.VideoTexture).isVideoTexture && !(t as THREE.CanvasTexture).isCanvasTexture) t.dispose(); };
     }, [textureMap]);
 
     // UV 參數套用:直接 mutate repeat/offset(即時生效,零 GPU 重傳)
@@ -606,6 +607,8 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
         }
     }, [renderMode, object.material_id, object.type, textureMap, floorPlanTexture, perfectRenderEnabled, layoutDisabled]);
 
+    useEffect(() => () => material.dispose(), [material]);
+
     // Apply realtime envMap to non-emissive materials for LED reflection
     useEffect(() => {
         if (!material || !envMap || !perfectRenderEnabled) return;
@@ -736,6 +739,8 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
     }, [visFingerprint, object.id]);
 
     // 計算物件世界空間包圍盒,寫入 store 供 Null「對齊到特徵點」使用。
+    useLedSource(isLedType ? textureMap : null, groupRef, clonedGeometries, nodeTransforms);
+    useLedReceiver(!!object.receiveLed && !isLedType && renderMode === 'beauty', material);
     const setObjectBounds = useStore((state) => state.setObjectBounds);
     useEffect(() => {
         const grp = groupRef.current;
@@ -831,6 +836,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
         _tmpCurQuat.slerp(_tmpTgtQuat, lerpFactor);
         groupRef.current.quaternion.copy(_tmpCurQuat);
         currentRot.current.setFromQuaternion(_tmpCurQuat);
+        if (distSq > 1e-8 || 1 - Math.abs(_tmpCurQuat.dot(_tmpTgtQuat)) > 1e-10) invalidate();
     });
 
     // Back-face black material for emissive objects (LED screens show black on back)

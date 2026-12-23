@@ -1,3 +1,4 @@
+import { useLedReceiver } from './LedFieldProvider';
 import { StageObject, useStore } from '@/store/useStore';
 import * as THREE from 'three';
 import { createMaterial, createPerfectMaterial } from '@/lib/materials';
@@ -93,6 +94,8 @@ export const BoxPrimitiveRenderer = forwardRef<THREE.Group, {
                     : createMaterial(object.material_id);
         }
     }, [renderMode, object.material_id, perfectRenderEnabled]);
+    useLedReceiver(!!object.receiveLed && renderMode === 'beauty', material);
+    useEffect(() => () => material.dispose(), [material]);
 
     // Apply envMap for reflections
     useEffect(() => {
@@ -113,12 +116,17 @@ export const BoxPrimitiveRenderer = forwardRef<THREE.Group, {
         [object, stageObjects]
     );
 
+    const motion = useMemo(() => {
+        const targetRot = new THREE.Euler(...worldTransform.rot);
+        return { targetPos: new THREE.Vector3(...worldTransform.pos), targetRot,
+            targetQuat: new THREE.Quaternion().setFromEuler(targetRot), currentQuat: new THREE.Quaternion() };
+    }, [worldTransform]);
+
     // Smooth animation
-    useFrame((_, delta) => {
+    useFrame((state, delta) => {
         if (!groupRef.current) return;
 
-        const targetPos = new THREE.Vector3(...worldTransform.pos);
-        const targetRot = new THREE.Euler(...worldTransform.rot);
+        const { targetPos, targetRot, targetQuat, currentQuat } = motion;
 
         if (!isInitialized.current) {
             currentPos.current.copy(targetPos);
@@ -136,11 +144,11 @@ export const BoxPrimitiveRenderer = forwardRef<THREE.Group, {
         currentPos.current.lerp(targetPos, lerpFactor);
         groupRef.current.position.copy(currentPos.current);
 
-        const currentQuat = new THREE.Quaternion().setFromEuler(currentRot.current);
-        const targetQuat = new THREE.Quaternion().setFromEuler(targetRot);
+        currentQuat.setFromEuler(currentRot.current);
         currentQuat.slerp(targetQuat, lerpFactor);
         groupRef.current.quaternion.copy(currentQuat);
         currentRot.current.setFromQuaternion(currentQuat);
+        if (distance > .0001 || 1 - Math.abs(currentQuat.dot(targetQuat)) > 1e-10) state.invalidate();
     });
 
     return (
