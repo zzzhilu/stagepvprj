@@ -15,6 +15,11 @@ const { PROCEDURAL_VENUES, getProceduralVenue, procPath } = require('../src/lib/
 const { buildVenue, disposeVenue, getDistantChair, getChairGeometry } = require('../src/lib/procedural/build');
 const { LedField } = require('../src/lib/led-field');
 const { setPlanarReflection } = require('../src/lib/planar-reflection');
+const { finishAtlas, finishNames, applyFinish } = require('../src/lib/procedural/finishes');
+const atlas = finishAtlas();
+assert.equal(atlas, finishAtlas());
+assert.equal(atlas.image.depth, 11);
+assert.ok(atlas.generateMipmaps);
 const count = (g) => (g.index || g.attributes.position).count / 3;
 assert.equal(count(getChairGeometry()), 24);
 assert.equal(count(getDistantChair()), 4);
@@ -39,10 +44,29 @@ for (const def of PROCEDURAL_VENUES) {
         v.triangleCount + 24 * v.seatCount,
         v.triangleCount + 4 * v.seatCount,
     );
+    for (const finish of Object.keys(finishNames)) {
+        const styled = buildVenue(def.spec, finish);
+        assert.equal(styled.triangleCount, v.triangleCount);
+        assert.equal(styled.groups.length, v.groups.length);
+        assert.equal(styled.seatCount, v.seatCount);
+        for (const { geometry: g } of [...styled.groups, ...styled.seats]) {
+            const { finishUV, finishTint, position } = g.attributes;
+            assert.equal(finishUV.count, position.count);
+            assert.equal(finishTint.count, position.count);
+            assert.equal(finishTint.itemSize, 4);
+            assert.ok(finishUV.array.every(Number.isFinite));
+            for (let i = 0; i < position.count; i++) {
+                const layer = finishUV.getZ(i);
+                assert.ok(layer >= 0 && layer < atlas.image.depth && Number.isInteger(layer));
+            }
+        }
+        disposeVenue(styled);
+    }
     disposeVenue(v);
 }
 const field = new LedField();
 const mat = new THREE.MeshPhysicalMaterial();
+applyFinish(mat);
 setPlanarReflection(mat, true);
 const off = field.bind(mat);
 const shader = { ...THREE.ShaderLib.physical, uniforms: {} };

@@ -8,7 +8,8 @@ import type { MaterialId } from '@/lib/materials';
 import { useMemo, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { getProceduralVenue } from '@/lib/procedural';
 import { useFrame } from '@react-three/fiber';
-import { getChairGeometry, getDistantChair, buildVenue, disposeVenue } from '@/lib/procedural/build';
+import { applyFinish, finishNames } from '@/lib/procedural/finishes';
+import { venueChair, buildVenue, disposeVenue } from '@/lib/procedural/build';
 
 /** 功能材質(LED/投影)有自己的渲染路徑,不套用參數微調(與 MaterialPanel 一致) */
 const SPECIAL_MATERIALS: MaterialId[] = ['emissive', 'emissiveMesh', 'projectionScreen'];
@@ -33,13 +34,18 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
 
     const def = getProceduralVenue(object.model_path);
 
-    // 幾何只在場館 id 變更時生成一次;卸載/替換時釋放
-    const built = useMemo(() => (def ? buildVenue(def.spec) : null), [def]);
+    // 幾何和紋理座標只在場館或材質組變更時建立。
+    const finish = object.venueFinish && object.venueFinish !== 'classic' &&
+        Object.hasOwn(finishNames, object.venueFinish) ? object.venueFinish : undefined;
+    const styled = !!finish && renderMode === 'beauty';
+    const styleMain = styled && object.material_id === 'matteGray' && !Object.keys(object.materialOverrides ?? {}).length;
+    const built = useMemo(() => (def ? buildVenue(def.spec, finish) : null), [def, finish]);
     useEffect(() => () => { if (built) disposeVenue(built); }, [built]);
 
     // renderMode 對應的材質工廠(wireframe / clay 統一外觀;beauty 走材質庫)
-    const makeMaterial = (id: MaterialId): THREE.Material => {
-        const mat = makeBaseMaterial(id);
+    const makeMaterial = (id: MaterialId, decorate: boolean): THREE.Material => {
+        const mat = decorate ? new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }) : makeBaseMaterial(id);
+        if (decorate) applyFinish(mat as THREE.MeshStandardMaterial);
         // 向量場館的部件都是封閉實體:陰影貼圖只記錄背光面,表面不會被自己的陰影遮到
         // (避免完美渲染時大面積地板/牆出現 shadow acne 條紋閃爍)
         mat.shadowSide = THREE.BackSide;
@@ -58,9 +64,9 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
 
     // 主材質:跟隨物件的 material_id(後台材質面板),場館主體(牆、看台、地板、天花…)共用
     const mainMaterial = useMemo(
-        () => makeMaterial(object.material_id),
+        () => makeMaterial(object.material_id, styleMain),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [object.material_id, renderMode, perfectRenderEnabled]
+        [object.material_id, renderMode, perfectRenderEnabled, styleMain]
     );
     useEffect(() => () => mainMaterial.dispose(), [mainMaterial]);
 
@@ -72,10 +78,10 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
             ...built.groups.flatMap(g => (g.material ? [g.material] : [])),
             ...built.seats.map(s => s.material),
         ]);
-        for (const id of ids) map.set(id, makeMaterial(id));
+        for (const id of ids) map.set(id, makeMaterial(id, styled));
         return map;
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [built, renderMode, perfectRenderEnabled]);
+    }, [built, renderMode, perfectRenderEnabled, styled]);
     useEffect(() => () => { fixedMaterials.forEach(m => m.dispose()); }, [fixedMaterials]);
 
     const surfaces = useMemo(() => [mainMaterial, ...fixedMaterials.values()], [mainMaterial, fixedMaterials]);
@@ -86,7 +92,7 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
     // 材質面板微調(顏色/粗糙度/金屬度/反射…):就地 mutate 主材質,與 GLB 物件同一套邏輯,滑桿即時反映
     const overridesJson = JSON.stringify(object.materialOverrides ?? null);
     useEffect(() => {
-        if (renderMode !== 'beauty') return;
+        if (renderMode !== 'beauty' || styleMain) return;
         if (SPECIAL_MATERIALS.includes(object.material_id)) return;
         const matDef = MATERIAL_LIBRARY[object.material_id];
         if (!matDef) return;
@@ -131,6 +137,8 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
     useEffect(() => () => { seatMeshes.forEach(m => m.dispose()); }, [seatMeshes]);
 
     // Conservative whole-bank LOD. Keep the original geometry for close views and final quality.
+    const closeSeat = venueChair(finish, false);
+    const farSeat = venueChair(finish, true);
     const eye = useMemo(() => new THREE.Vector3(), []);
     useFrame(({ camera }) => {
         if (!groupRef.current || !seatMeshes.length) return;
@@ -138,9 +146,9 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
         groupRef.current.worldToLocal(eye);
         for (const mesh of seatMeshes) {
             if (!mesh.boundingBox) mesh.computeBoundingBox();
-            const threshold = mesh.geometry === getChairGeometry() ? 16 : 13;
+            const threshold = mesh.geometry === closeSeat ? 16 : 13;
             mesh.geometry = !perfectRenderEnabled && renderMode === 'beauty' &&
-                mesh.boundingBox!.distanceToPoint(eye) > threshold ? getDistantChair() : getChairGeometry();
+                mesh.boundingBox!.distanceToPoint(eye) > threshold ? farSeat : closeSeat;
         }
     });
 

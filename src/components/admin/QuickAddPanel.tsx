@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useStore, type StageObject } from '@/store/useStore';
 import { PRESET_MODELS, type PresetModel } from '@/lib/presets';
+import { defaultFinish } from '@/lib/procedural/finishes';
 import { PROCEDURAL_VENUES, procPath } from '@/lib/procedural';
 
 export function QuickAddPanel() {
@@ -83,6 +84,7 @@ export function QuickAddPanel() {
             id: `proc_${venue.id}_${crypto.randomUUID().slice(0, 8)}`,
             model_path: procPath(venue.id),
             receiveLed: true,
+            venueFinish: defaultFinish(venue.id),
             material_id: 'matteGray', // 場館主體材質(可在物件材質面板更換/微調);霧面不反光,避免完美渲染過曝
             type: 'venues',
             name: venue.name,

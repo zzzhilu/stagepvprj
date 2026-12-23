@@ -150,6 +150,9 @@ export class LedField {
                         vec3 wideColor = .5*(texture2D(ledAtlas,vec2(.25,row)).rgb+texture2D(ledAtlas,vec2(.75,row)).rgb);
                         spill += mix(nearColor,wideColor,d2/(area+d2)) * (.12+.88*incidence) * area/(area+3.*d2);
                     }
+                    #ifdef VENUE_FINISHED
+                        spill *= venueSurface.a * 1.8;
+                    #endif
                     outgoingLight += spill * ledPower * (diffuseColor.rgb + vec3(.045)) * 2.;
                 }
                 #include <opaque_fragment>`,

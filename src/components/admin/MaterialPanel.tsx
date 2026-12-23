@@ -1,5 +1,7 @@
 'use client';
 
+import { finishNames } from '@/lib/procedural/finishes';
+import { isProceduralPath } from '@/lib/procedural';
 import { useStore, StageObject } from '@/store/useStore';
 import {
     MATERIAL_LIBRARY,
@@ -90,6 +92,18 @@ export function MaterialPanel({ object }: { object: StageObject }) {
 
     return (
         <div className="space-y-3">
+            {isProceduralPath(object.model_path) && (
+                <label className="block text-xs text-gray-300">
+                    場館材質
+                    <select className="block mt-1 w-full min-h-11 px-2 bg-gray-800 text-white rounded"
+                        value={object.venueFinish ?? 'classic'}
+                        onChange={e => updateObject(object.id, { venueFinish: e.target.value as StageObject['venueFinish'] })}>
+                        <option value="classic">原版材質</option>
+                        {Object.entries(finishNames).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
+                    </select>
+                    <small className="block mt-1">手動材質與微調會優先套用在牆面。選水泥灰並清除微調可恢復預設牆面。</small>
+                </label>
+            )}
             {/* 基底材質球網格 */}
             <div>
                 <div className="flex items-center justify-between mb-1.5">

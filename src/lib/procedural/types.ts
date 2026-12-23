@@ -13,6 +13,7 @@ export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
 
 interface PartBase {
+    finish?: import('./finishes').Skin;
     /** 部件名稱(除錯/量測對照用,例如「1F 左側看台」) */
     name?: string;
     /**

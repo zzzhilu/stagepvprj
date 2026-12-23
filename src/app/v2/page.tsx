@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { defaultFinish, finishNames, type Finish } from '@/lib/procedural/finishes';
 import styles from './stage.module.css';
 
 type Engine = NonNullable<Awaited<ReturnType<typeof import('./engine').start>>>;
@@ -20,6 +21,8 @@ export default function Preview() {
     const [receiver, setReceiver] = useState(true);
     const [playing, setPlaying] = useState(true);
     const [name, setName] = useState('');
+    const [finish, setFinish] = useState<Finish>('graphite');
+    const [work, setWork] = useState(false);
     const [error, setError] = useState('');
     useEffect(() => {
         const ctrl = new AbortController();
@@ -75,6 +78,34 @@ export default function Preview() {
                         </p>
                     )}
                 </div>
+                <div className={styles.finish}>
+                    <button
+                        disabled={!backend}
+                        aria-pressed={work}
+                        onClick={() => {
+                            setWork(!work);
+                            engine.current?.workLight(!work);
+                        }}
+                    >
+                        工作燈
+                    </button>
+                    <select
+                        aria-label="場館材質"
+                        disabled={!backend}
+                        value={finish}
+                        onChange={(e) => {
+                            const next = e.target.value as Finish;
+                            setFinish(next);
+                            setStats(engine.current?.venue(room, next, true));
+                        }}
+                    >
+                        {Object.entries(finishNames).map(([id, name]) => (
+                            <option key={id} value={id}>
+                                {name}
+                            </option>
+                        ))}
+                    </select>
+                </div>
                 {!backend && !error && <div className={styles.center}>正在建立場館…</div>}
                 {error && (
                     <div role="alert" className={styles.center}>
@@ -82,7 +113,7 @@ export default function Preview() {
                     </div>
                 )}
                 <div className={styles.camera}>
-                    {['正面', '側看', '台上'].map((label, i) => (
+                    {['正面', '側看', '台上', '台板'].map((label, i) => (
                         <button
                             key={label}
                             disabled={!backend}
@@ -101,9 +132,11 @@ export default function Preview() {
                 <label>
                     場館
                     <select
+                        aria-label="場館"
                         value={room}
                         onChange={(e) => {
                             setRoom(e.target.value);
+                            setFinish(defaultFinish(e.target.value));
                             setStats(engine.current?.venue(e.target.value));
                         }}
                     >

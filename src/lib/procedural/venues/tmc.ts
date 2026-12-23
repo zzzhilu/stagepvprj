@@ -56,13 +56,13 @@ export const TMC_VENUE: ProcVenueDef = {
         parts: [
             // ── 地面與舞台 ──
             {
-                name: '觀眾廳平地',
+                name:'觀眾廳平地',finish:'concrete',
                 // 頂面 y=0.02:與場景內建地面(y=-0.01)拉開 3cm,避免深度衝突(z-fighting)閃爍
                 kind: 'slab', y: -0.08, thickness: 0.1,
                 polygon: [...SIDE_LEFT_BACK, ...REAR_LOWER.slice(1, -1), ...SIDE_RIGHT_BACK],
             },
-            { name: '主舞台', kind: 'slab', material: 'blackPlastic', y: 0, thickness: 1.25, polygon: rect(0, -16.55, 35.4, 20.9) },
-            { name: '後舞台', kind: 'slab', material: 'blackPlastic', y: 0, thickness: 1.25, polygon: rect(0.5, -34.35, 22, 14.3) },
+            { name: '主舞台', finish: 'deck', kind: 'slab', material: 'blackPlastic', y: 0, thickness: 1.25, polygon: rect(0, -16.55, 35.4, 20.9) },
+            { name: '後舞台', finish: 'deck', kind: 'slab', material: 'blackPlastic', y: 0, thickness: 1.25, polygon: rect(0.5, -34.35, 22, 14.3) },
 
             // ── 舞台塔 ──
             { name: '舞台塔左牆', kind: 'wall', y: 0, height: 21, thickness: 0.4, path: [[-17.7, -6.5], [-17.7, -27.2], [-10.5, -27.2]] },
@@ -70,19 +70,19 @@ export const TMC_VENUE: ProcVenueDef = {
             { name: '後舞台口上牆', kind: 'box', center: [0.5, 16.75, -27.2], size: [22, 8.5, 0.4] },
             { name: '後舞台牆', kind: 'wall', y: 0, height: 12.5, thickness: 0.3, path: [[-10.5, -27.2], [-10.5, -41.5], [11.5, -41.5], [11.5, -27.2]] },
             { name: '後舞台頂', kind: 'slab', y: 12.5, thickness: 0.3, polygon: rect(0.5, -34.35, 22, 14.3) },
-            { name: '鏡框上楣', kind: 'box', center: [0, 19, -6.6], size: [35.4, 4, 0.4] },
-            { name: '舞台後幕牆', kind: 'box', center: [0, 11.125, -24.8], size: [30, 19.75, 0.1] },
+            { name: '鏡框上楣', finish: 'panel', kind: 'box', center: [0, 19, -6.6], size: [35.4, 4, 0.4] },
+            { name: '舞台後幕牆', finish: 'drape', kind: 'box', center: [0, 11.125, -24.8], size: [30, 19.75, 0.1] },
             // 舞台塔兩側吊桿天橋(兩層,x 1.6m 寬,z -25 → -9.3)+ 欄杆
             ...([-1, 1] as const).flatMap(sx => [11.8, 17.7].flatMap(gy => [
                 {
                     name: `天橋 ${sx < 0 ? '左' : '右'} ${gy}m`,
-                    kind: 'box' as const,
+                    kind: 'box' as const, finish:'truss' as const,
                     center: [sx * 16.72, gy + 0.35, -17.15] as [number, number, number],
                     size: [1.64, 0.7, 15.7] as [number, number, number],
                 },
                 {
                     name: `天橋欄杆 ${sx < 0 ? '左' : '右'} ${gy}m`,
-                    kind: 'wall' as const,
+                    kind: 'wall' as const, finish:'truss' as const,
                     path: [[sx * 15.93, -25], [sx * 15.93, -9.3]] as Vec2[],
                     y: gy + 0.7, height: 1.2, thickness: 0.05,
                 },
@@ -90,8 +90,8 @@ export const TMC_VENUE: ProcVenueDef = {
 
             // ── 觀眾廳牆 ──
             // 北流招牌:兩側斜向雕塑折面牆(由原模型萃取,左右不對稱)
-            { name: '左側折面牆', kind: 'facets', ...TMC_WALL_LEFT },
-            { name: '右側折面牆', kind: 'facets', ...TMC_WALL_RIGHT },
+            { name: '左側折面牆', finish: 'panel', kind: 'facets', ...TMC_WALL_LEFT },
+            { name: '右側折面牆', finish: 'panel', kind: 'facets', ...TMC_WALL_RIGHT },
             { name: '左側背板', kind: 'wall', y: 0, height: 20.5, thickness: 0.3, path: SIDE_LEFT_BACK },
             { name: '右側背板', kind: 'wall', y: 0, height: 20.5, thickness: 0.3, path: SIDE_RIGHT_BACK },
             { name: '一樓後牆', kind: 'wall', y: 0, height: 11, thickness: 0.3, path: REAR_LOWER },
@@ -100,7 +100,7 @@ export const TMC_VENUE: ProcVenueDef = {
             // ── 天花環帶:牆面到中央開口之間(前段寬約 8m、後方轉角約 14m、後方正中約 3m),y 19.8~20.6 ──
             // 做法:以開口邊緣為「前緣」往外長一排,再以牆的外輪廓裁切
             {
-                name: '天花環帶',
+                name: '天花環帶', finish: 'panel',
                 kind: 'tiers',
                 path: CEILING_OPENING, side: 1,
                 y: 19.8, rows: 1, rowDepth: 16, riserHeight: 0.8, baseY: 19.8,
@@ -134,7 +134,7 @@ export const TMC_VENUE: ProcVenueDef = {
                 seats: { material: 'blackPlastic', pitch: 0.52 },
             },
             {
-                name: '樓座前緣欄板',
+                name: '樓座前緣欄板', finish: 'panel',
                 kind: 'wall',
                 path: arc(UPPER_C, UPPER_R - 0.3, HALF - 0.76, HALF + 0.76, 40),
                 y: 8.6, height: 1.8, thickness: 0.3,

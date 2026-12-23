@@ -33,7 +33,7 @@ def item(key,path,kind,mat,pos,scale=(1,1,1)):
 with sync_playwright() as p:
     browser=p.chromium.launch(channel='chrome',headless=True,args=['--enable-unsafe-swiftshader'])
     samples=[]
-    for enabled in [False,True]:
+    for variant in ['classic','graphite','lit']:
         page=browser.new_page(viewport={'width':900,'height':600})
         errors=[]
         page.on('pageerror',lambda e: errors.append(str(e)))
@@ -41,7 +41,8 @@ with sync_playwright() as p:
         stage=[item('venue','__proc__:tour-hall','venues','matteGray',[0,0,0]),
                item('box','__box__','prop','matteGray',[3,2,-3],[2,2,2]),
                item('led','/fixture.gltf','static_LED','emissive',[0,4.1,-8])]
-        if enabled:
+        if variant!='classic':stage[0]['venueFinish']='graphite'
+        if variant=='lit':
             stage[0]['receiveLed']=stage[1]['receiveLed']=True
         state=dict(stageObjects=stage,contentTextures=[dict(id='test',type='image',
             file_path='/fixture.png',name='split')],activeContentId='test')
@@ -59,11 +60,12 @@ with sync_playwright() as p:
         page.wait_for_timeout(3500)
         shot=page.screenshot()
         samples.append(Image.open(io.BytesIO(shot)).convert('RGB'))
-        if len(sys.argv)>2:samples[-1].save(sys.argv[2]+str(int(enabled))+'.png')
-        print('receiver', enabled, 'errors',errors[:3])
+        if len(sys.argv)>2:samples[-1].save(sys.argv[2]+variant+'.png')
+        print('style', variant, 'errors',errors[:3])
         assert not errors
         page.close()
-    diff=ImageChops.difference(*samples).crop((150,230,750,455))
+    assert ImageChops.difference(*samples[:2]).getbbox()
+    diff=ImageChops.difference(*samples[1:]).crop((150,230,750,455))
     changed=sum(diff.convert('L').histogram()[9:])
     print('Changed stage pixels:',changed)
     assert changed>1000

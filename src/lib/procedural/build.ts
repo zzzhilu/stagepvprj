@@ -1,3 +1,4 @@
+import { dress, type Finish } from './finishes';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MaterialId } from '@/lib/materials';
@@ -358,7 +359,16 @@ function normalizeAttributes(g: THREE.BufferGeometry): THREE.BufferGeometry {
     return g;
 }
 
-export function buildVenue(spec: ProcVenueSpec): BuiltVenue {
+const upholstered = new Map<string,THREE.BufferGeometry>();
+export function venueChair(finish: Finish | undefined, distant: boolean) {
+    const source=distant?getDistantChair():getChairGeometry();
+    if(!finish)return source;
+    const key=finish+Number(distant);
+    if(!upholstered.has(key))upholstered.set(key,dress(source.clone(),'velvet',finish,true));
+    return upholstered.get(key)!;
+}
+
+export function buildVenue(spec: ProcVenueSpec, finish?:Finish): BuiltVenue {
     const byMaterial = new Map<MaterialId | null, THREE.BufferGeometry[]>();
     const seatsByMaterial = new Map<MaterialId, THREE.Matrix4[]>();
 
@@ -369,6 +379,7 @@ export function buildVenue(spec: ProcVenueSpec): BuiltVenue {
             seatsByMaterial.set(part.seats.material, seatMatrices);
         }
         const g = normalizeAttributes(buildPart(part, seatMatrices));
+        if(finish) dress(g,part.finish ?? (part.kind==='tiers'?'carpet':'acoustic'),finish);
         const slot = part.material ?? null;
         const list = byMaterial.get(slot) ?? [];
         list.push(g);
@@ -391,7 +402,7 @@ export function buildVenue(spec: ProcVenueSpec): BuiltVenue {
     let seatCount = 0;
     for (const [material, matrices] of seatsByMaterial) {
         if (matrices.length === 0) continue;
-        seats.push({ material, geometry: getChairGeometry(), matrices });
+        seats.push({ material, geometry: venueChair(finish,false), matrices });
         seatCount += matrices.length;
     }
 

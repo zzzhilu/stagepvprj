@@ -10,14 +10,17 @@ function makeRoom(large: boolean): ProcVenueDef {
     function box(name: string, center: Vec3, size: Vec3, options: Partial<BoxPart> = {}) {
         parts.push({ kind: 'box', name, center, size, ...options });
     }
-    box('地板', [0, -0.1, depth / 2 - 6], [w, 0.2, depth + 12]);
-    box('舞台', [0, 0.5, -5], [w * 0.8, 1, 10], { material: 'blackPlastic' });
-    box('後幕', [0, h / 2, -11], [w, h, 0.15]);
+    box('地板', [0, -0.1, depth / 2 - 6], [w, 0.2, depth + 12], { finish: 'concrete' });
+    box('舞台', [0, 0.5, -5], [w * 0.8, 1, 10], { material: 'blackPlastic', finish: 'deck' });
+    box('後幕', [0, h / 2, -11], [w, h, 0.15], { finish: 'drape' });
     box('後牆', [0, h / 2, depth], [w, h, 0.2]);
     for (const sign of [-1, 1]) {
         box('側牆', [(sign * w) / 2, h / 2, depth / 2 - 6], [0.2, h, depth + 12]);
         for (let z = -9; z < depth; z += 4)
-            box('側柱', [sign * (w / 2 - 0.25), h / 2, z], [0.4, h, 0.55], { material: 'matteMetal' });
+            box('側柱', [sign * (w / 2 - 0.25), h / 2, z], [0.4, h, 0.55], {
+                material: 'matteMetal',
+                finish: 'panel',
+            });
     }
     // Keep the editor's default eye (0,5,20) above the rows and inside the rear wall.
     // Continuous risers with access aisles between the three banks.
@@ -42,7 +45,7 @@ function makeRoom(large: boolean): ProcVenueDef {
     for (const z of [-8, -1]) {
         const y = h - 1.1,
             span = w * 0.9;
-        const metal = { material: 'matteMetal' } as const;
+        const metal = { material: 'matteMetal', finish: 'truss' } as const;
         for (const side of [-1, 1]) {
             for (const top of [-1, 1])
                 box('桁架主弦', [0, y + top * 0.22, z + side * 0.22], [span, 0.065, 0.065], metal);
@@ -63,7 +66,7 @@ function makeRoom(large: boolean): ProcVenueDef {
     }
     for (const sign of [-1, 1]) {
         const x = sign * w * 0.355;
-        box('音響吊架', [x, h - 1.45, -1], [1.12, 0.14, 0.83], { material: 'matteMetal' });
+        box('音響吊架', [x, h - 1.45, -1], [1.12, 0.14, 0.83], { material: 'matteMetal', finish: 'truss' });
         let y = h - 1.55,
             z = -1;
         const count = large ? 12 : 7;
@@ -71,13 +74,18 @@ function makeRoom(large: boolean): ProcVenueDef {
             const a = 0.55 * (i / (count - 1)) ** 2;
             y -= 0.375 * Math.cos(a);
             z -= 0.375 * Math.sin(a);
-            box('線陣列音箱', [x, y, z], [1.04, 0.34, 0.68], { rotX: a, material: 'blackPlastic' });
+            box('線陣列音箱', [x, y, z], [1.04, 0.34, 0.68], {
+                rotX: a,
+                material: 'blackPlastic',
+                finish: 'shell',
+            });
             box('音箱網罩', [x, y - 0.35 * Math.sin(a), z + 0.35 * Math.cos(a)], [0.96, 0.265, 0.025], {
                 rotX: a,
                 material: 'matteMetal',
+                finish: 'grille',
             });
         }
-        box('低音音箱', [x, 0.44, 0.6], [1.6, 0.88, 1], { material: 'blackPlastic' });
+        box('低音音箱', [x, 0.44, 0.6], [1.6, 0.88, 1], { material: 'blackPlastic', finish: 'grille' });
     }
     return {
         id: large ? 'tour-hall' : 'tour-club',
