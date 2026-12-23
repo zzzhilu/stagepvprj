@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { CONCERT_LIGHTS, DEFAULT_SPILL } from '@/lib/stage-lighting';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import * as THREE from 'three';
 import type { MaterialId, MaterialOverrides } from '@/lib/materials';
@@ -44,6 +45,8 @@ export interface StageObject {
     rigMirror?: boolean; // 鏡像跟隨:掛載於 Null 時,機關偏移以 ×-1 作用(對稱機關,如左右對開門)
     materialOverrides?: MaterialOverrides; // 材質參數微調(基底 material_id 之上的覆寫)
     venueFinish?: import('@/lib/procedural/finishes').Finish | 'classic';
+    venueOverhead?: boolean;
+    venuePA?: boolean;
     receiveLed?: boolean; // 選用 GPU 分區溢光，舊專案預設關閉
     planarReflector?: boolean; // 舞台板反射:此物件材質上高度 = reflectorConfig.y 的朝上表面反射 LED(lib/planar-reflection.ts)
     reflectorConfig?: { w: number; d: number; x: number; y: number; z: number }; // 只用 y(反射面高度,公尺);w/d/x/z 為舊版反射板欄位,保留相容
@@ -617,8 +620,7 @@ export const useStore = create<State>()(
             activeContentId: null,
             defaultContentId: null,
             renderMode: 'beauty',
-            ambientIntensity: 0.8,
-            directionalIntensity: 1.2,
+            ...CONCERT_LIGHTS,
             mainLightAzimuth: 45,
             mainLightElevation: 55,
             bloomIntensity: 0,
@@ -664,12 +666,11 @@ export const useStore = create<State>()(
             // Perfect Render defaults
             perfectRenderEnabled: false,
             perfectLightScale: 0.45,
-            ledSpillIntensity: 0.8,
+            ledSpillIntensity: DEFAULT_SPILL,
             reflectionMirror: 0.6,
             reflectionBlur: 8,
             reflectionMetalness: 0.8,
             envPreset: 'studio',
-            envIntensity: 1.0,
             contactShadow: true,
             toneMapping: true,
             spotLights: [

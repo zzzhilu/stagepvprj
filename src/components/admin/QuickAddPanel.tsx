@@ -85,6 +85,8 @@ export function QuickAddPanel() {
             model_path: procPath(venue.id),
             receiveLed: true,
             venueFinish: defaultFinish(venue.id),
+            ...('overhead' in venue.spec ? { venueOverhead: true } : {}),
+            ...('pa' in venue.spec ? { venuePA: true } : {}),
             material_id: 'matteGray', // 場館主體材質(可在物件材質面板更換/微調);霧面不反光,避免完美渲染過曝
             type: 'venues',
             name: venue.name,

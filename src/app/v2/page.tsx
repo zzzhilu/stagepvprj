@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { defaultFinish, finishNames, type Finish } from '@/lib/procedural/finishes';
+import { DEFAULT_SPILL } from '@/lib/stage-lighting';
 import styles from './stage.module.css';
 
 type Engine = NonNullable<Awaited<ReturnType<typeof import('./engine').start>>>;
@@ -17,7 +18,8 @@ export default function Preview() {
     const [room, setRoom] = useState(rooms[0][0]);
     const [stats, setStats] = useState<ReturnType<Engine['venue']>>();
     const [view, setView] = useState(0);
-    const [power, setPower] = useState(1);
+    const [power, setPower] = useState<number>(DEFAULT_SPILL);
+    const [blackout, setBlackout] = useState(false);
     const [receiver, setReceiver] = useState(true);
     const [playing, setPlaying] = useState(true);
     const [name, setName] = useState('');
@@ -30,14 +32,22 @@ export default function Preview() {
             const { start } = await import('./engine');
             if (ctrl.signal.aborted) return;
             const el = host.current!;
-            const force = new URLSearchParams(location.search).get('gpu') === 'gl';
+            const query = new URLSearchParams(location.search);
+            const force = query.get('gpu') === 'gl';
             const api = await start(el, ctrl.signal, force).catch((err) => {
                 if (force || ctrl.signal.aborted) throw err;
                 return start(el, ctrl.signal, true);
             });
             if (!api || ctrl.signal.aborted) return;
             engine.current = api;
-            setStats(api.venue(rooms[0][0]));
+            const initialRoom = rooms.find(([key]) => key === query.get('venue'))?.[0] ?? rooms[0][0];
+            setRoom(initialRoom);
+            setFinish(defaultFinish(initialRoom));
+            setStats(api.venue(initialRoom));
+            if (query.get('view') === 'rig') {
+                setView(4);
+                api.setView(4);
+            }
             setBackend(api.backend);
         })().catch(() => {
             if (!ctrl.signal.aborted) setError('無法啟動 3D，請開啟瀏覽器硬體加速後重試。');
@@ -50,10 +60,12 @@ export default function Preview() {
     async function load(file?: File) {
         setError('');
         try {
-            await engine.current?.file(file);
+            if (!(await engine.current?.file(file))) return;
             setName(file?.name ?? '');
+            setBlackout(false);
+            engine.current?.blackout(false);
         } catch {
-            setError('無法播放此檔案，請改用瀏覽器支援的圖片或影片。');
+            setError('無法播放此檔案。已保留原訊號，請改用瀏覽器支援的圖片或影片。');
         }
     }
     return (
@@ -74,7 +86,7 @@ export default function Preview() {
                     <h1>{rooms.find((r) => r[0] === room)?.[1]}</h1>
                     {stats && (
                         <p>
-                            {stats.seats.toLocaleString('en-US')} 席　/　場館 {stats.calls} 批繪製
+                            {stats.seats.toLocaleString('en-US')} 席　/　場館最多 {stats.calls} 批
                         </p>
                     )}
                 </div>
@@ -109,11 +121,16 @@ export default function Preview() {
                 {!backend && !error && <div className={styles.center}>正在建立場館…</div>}
                 {error && (
                     <div role="alert" className={styles.center}>
-                        {error} <a href="?gpu=gl">改用 WebGL 2</a>
+                        {error}
+                        {backend ? (
+                            <button onClick={() => setError('')}>關閉</button>
+                        ) : (
+                            <a href="?gpu=gl">改用 WebGL 2</a>
+                        )}
                     </div>
                 )}
                 <div className={styles.camera}>
-                    {['正面', '側看', '台上', '台板'].map((label, i) => (
+                    {['正面', '側看', '台上', '台板', '桁架'].map((label, i) => (
                         <button
                             key={label}
                             disabled={!backend}
@@ -175,6 +192,15 @@ export default function Preview() {
                             }}
                         >
                             {playing ? '暫停' : '播放'}
+                        </button>
+                        <button
+                            aria-pressed={blackout}
+                            onClick={() => {
+                                setBlackout(!blackout);
+                                engine.current?.blackout(!blackout);
+                            }}
+                        >
+                            {blackout ? '開屏' : '熄屏'}
                         </button>
                         {name && <button onClick={() => void load()}>重設</button>}
                     </div>

@@ -1,4 +1,5 @@
 import { useStore } from '@/store/useStore';
+import { CONCERT_LIGHTS, WORK_LIGHTS } from '@/lib/stage-lighting';
 
 export function LightingControls() {
     const ambientIntensity = useStore((state) => state.ambientIntensity);
@@ -21,6 +22,16 @@ export function LightingControls() {
             </div>
 
             <div className="p-4 space-y-4">
+                <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => useStore.setState(CONCERT_LIGHTS)}
+                        className="min-h-11 text-sm rounded-lg bg-violet-950 hover:bg-violet-900 text-violet-100">
+                        演出暗場
+                    </button>
+                    <button type="button" onClick={() => useStore.setState(WORK_LIGHTS)}
+                        className="min-h-11 text-sm rounded-lg bg-gray-700 hover:bg-gray-600 text-amber-100">
+                        工作燈
+                    </button>
+                </div>
                 {/* Ambient Light Control */}
                 <div>
                     <div className="flex items-center justify-between mb-2">
@@ -35,7 +46,7 @@ export function LightingControls() {
                         type="range"
                         min="0"
                         max="3"
-                        step="0.1"
+                        step="0.01"
                         value={ambientIntensity}
                         onChange={(e) => setAmbientIntensity(parseFloat(e.target.value))}
                         className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-violet-500"
@@ -60,7 +71,7 @@ export function LightingControls() {
                         type="range"
                         min="0"
                         max="5"
-                        step="0.1"
+                        step="0.01"
                         value={directionalIntensity}
                         onChange={(e) => setDirectionalIntensity(parseFloat(e.target.value))}
                         className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-violet-500"
@@ -188,11 +199,10 @@ export function LightingControls() {
                 {/* Reset Button */}
                 <button
                     onClick={() => {
-                        setAmbientIntensity(0.8);
-                        setDirectionalIntensity(1.2);
+                        useStore.setState(CONCERT_LIGHTS);
                         setMainLightAzimuth(45);
                         setMainLightElevation(55);
-                        setBloomIntensity(0.1);
+                        setBloomIntensity(0);
                         setBloomThreshold(0.7);
                     }}
                     className="w-full mt-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white text-sm font-medium rounded-lg transition-colors"

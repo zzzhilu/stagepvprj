@@ -368,19 +368,33 @@ export function venueChair(finish: Finish | undefined, distant: boolean) {
     return upholstered.get(key)!;
 }
 
-export function buildVenue(spec: ProcVenueSpec, finish?:Finish): BuiltVenue {
+export function buildVenue(
+    spec: ProcVenueSpec,
+    finish?: Finish,
+    { venueOverhead = false, venuePA = false }: { venueOverhead?: boolean; venuePA?: boolean } = {},
+): BuiltVenue {
     const byMaterial = new Map<MaterialId | null, THREE.BufferGeometry[]>();
     const seatsByMaterial = new Map<MaterialId, THREE.Matrix4[]>();
 
-    for (const part of spec.parts) {
+    const parts = [
+        ...spec.parts,
+        ...(venueOverhead ? spec.overhead ?? [] : []),
+        ...(venuePA ? spec.pa ?? [] : []),
+    ];
+    for (const part of parts) {
+        if (venueOverhead && part.replacedByOverhead) continue;
         let seatMatrices: THREE.Matrix4[] | null = null;
         if (part.kind === 'tiers' && part.seats) {
             seatMatrices = seatsByMaterial.get(part.seats.material) ?? [];
             seatsByMaterial.set(part.seats.material, seatMatrices);
         }
         const g = normalizeAttributes(buildPart(part, seatMatrices));
-        if(finish) dress(g,part.finish ?? (part.kind==='tiers'?'carpet':'acoustic'),finish);
-        const slot = part.material ?? null;
+        if (finish) dress(g, part.finish ?? (part.kind === 'tiers' ? 'carpet' : 'acoustic'), finish,
+            false, part.kind === 'facets' && part.guideLight);
+        // The deck shader samples a second reflected image. Styled cabinets
+        // and masking belong to the equipment pass, never the mirror pass.
+        const equipment = finish && part.material === 'blackPlastic' && part.finish && part.finish !== 'deck';
+        const slot = equipment ? 'matteMetal' : part.material ?? null;
         const list = byMaterial.get(slot) ?? [];
         list.push(g);
         byMaterial.set(slot, list);

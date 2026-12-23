@@ -189,7 +189,12 @@ export default function VideoProgressEditorPage() {
                 // Load project state into store (always reset to ensure isolation)
                 if (data.name) setCurrentProjectName(data.name);
                 // 先重設專案層級欄位,缺少的欄位不沿用上一個專案(避免 auto-save 寫入污染)
-                useStore.setState(getProjectStateDefaults());
+                // This view previews the editor's lighting without editing or saving these two controls.
+                useStore.setState({
+                    ...getProjectStateDefaults(),
+                    ...(data.ledSpillIntensity !== undefined ? { ledSpillIntensity: data.ledSpillIntensity } : {}),
+                    ...(data.perfectLightScale !== undefined ? { perfectLightScale: data.perfectLightScale } : {}),
+                });
                 setMode('admin'); // Explicitly set to admin mode for the editor
                 setStageObjects(data.stageObjects || []);
                 setViews(data.views || []);

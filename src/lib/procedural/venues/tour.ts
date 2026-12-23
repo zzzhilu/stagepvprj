@@ -1,4 +1,5 @@
 import type { ProcPart, ProcVenueDef, Vec3, BoxPart } from '../types';
+import { guideLights } from '../guide-lights';
 
 // Concept venues only. All dimensions in metres; downstage edge at z=0.
 function makeRoom(large: boolean): ProcVenueDef {
@@ -42,10 +43,24 @@ function makeRoom(large: boolean): ProcVenueDef {
             seats: { material: 'blackPlastic', pitch: 0.54 },
         });
     }
+    const markers: Vec3[] = [];
+    for (let i = 0; i < rows; i += large ? 4 : 3) {
+        for (const side of [-1, 1])
+            markers.push([side * (bank / 2 - 0.17), (i + 0.5) * (large ? 0.17 : 0.16), 3.99 + i * 0.9]);
+    }
+    parts.push(guideLights(markers));
+    // The steel runs through the hanger lines, leaving the plan view open from above.
+    const span = w * 0.9;
+    const metal = { material: 'matteMetal', finish: 'truss' } as const;
+    const steel = { material: 'matteMetal', finish: 'shell' } as const;
+    for (let z = -8; z < depth; z += 7) {
+        box('屋頂鋼樑', [0, h + 0.12, z], [w, 0.32, 0.12], steel);
+        box('樑下翼板', [0, h - 0.05, z], [w, 0.025, 0.24], metal);
+    }
+    for (let i = -2; i <= 2; i++)
+        box('屋頂縱樑', [i * span * 0.23, h + 0.33, (depth - 11) / 2], [0.12, 0.11, depth + 11], steel);
     for (const z of [-8, -1]) {
-        const y = h - 1.1,
-            span = w * 0.9;
-        const metal = { material: 'matteMetal', finish: 'truss' } as const;
+        const y = h - 1.1;
         for (const side of [-1, 1]) {
             for (const top of [-1, 1])
                 box('桁架主弦', [0, y + top * 0.22, z + side * 0.22], [span, 0.065, 0.065], metal);
@@ -60,7 +75,8 @@ function makeRoom(large: boolean): ProcVenueDef {
                 );
         }
         for (let i = -2; i <= 2; i++) {
-            box('吊索', [i * span * 0.23, y + 0.62, z], [0.025, 1.2, 0.025], metal);
+            box('吊點', [i * span * 0.23, h - 0.14, z], [0.24, 0.17, 0.19], steel);
+            box('吊索', [i * span * 0.23, y + 0.56, z], [0.025, 0.72, 0.025], metal);
             box('橫撐', [i * span * 0.23, y + 0.22, z], [0.06, 0.06, 0.5], metal);
         }
     }

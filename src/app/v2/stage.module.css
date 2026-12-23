@@ -54,7 +54,7 @@
 .stage {
     position: relative;
     overflow: hidden;
-    background: #090b12;
+    background: #000;
 }
 .viewport {
     position: absolute;
@@ -90,11 +90,18 @@
     gap: 3px;
 }
 .center {
-    top: 35%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(350px, calc(100% - 24px));
+    text-align: center;
     padding: 16px;
 }
 .center a {
+    display: block;
     text-decoration: underline;
+}
+.root .center button {
+    margin: 8px auto 0;
 }
 .panel {
     display: grid;
@@ -123,7 +130,10 @@
 }
 .camera button {
     background: transparent;
-    min-width: 76px;
+    min-width: clamp(44px, 16vw, 76px);
+}
+.row button {
+    min-width: 44px;
 }
 .root button:hover,
 .file:hover {
@@ -213,7 +223,7 @@
         font-size: 10px;
     }
     .camera button {
-        min-width: 62px;
+        min-width: clamp(44px, 17vw, 62px);
     }
 }
 @media (max-width: 365px) {
@@ -279,10 +289,48 @@
         bottom: 8px;
     }
 }
-@media (max-height: 530px) {
+@media (max-width: 380px) {
+    .root .row button,
+    .root .file {
+        padding-inline: 5px;
+    }
+    .row {
+        gap: 3px;
+    }
+}
+@media (max-width: 350px) {
+    .panel {
+        padding-inline: 8px;
+        column-gap: 6px;
+    }
+    .root .file {
+        padding-inline: 3px;
+    }
+}
+@media (min-width: 901px) and (max-width: 1020px) {
+    .row {
+        gap: 6px;
+    }
+    .root .row button,
+    .root .file {
+        padding-inline: 10px;
+    }
+}
+@media (max-height: 530px) and (min-width: 540px) {
     .root {
         grid-template-columns: 1fr 222px;
         grid-template-rows: auto 1fr;
+    }
+    .root .camera button {
+        min-width: clamp(44px, calc(20vw - 52px), 76px);
+        padding: 0 5px;
+    }
+    .root .row button,
+    .root .file {
+        padding-inline: 6px;
+    }
+    .row {
+        gap: 4px;
     }
     .root header {
         grid-column: 1/3;
@@ -302,5 +350,22 @@
     }
     .check {
         flex-shrink: 0;
+    }
+}
+@media (max-height: 530px) and (min-width: 540px) and (max-width: 655px) {
+    .hud p {
+        display: none;
+    }
+    .hud h1 {
+        font-size: 15px;
+    }
+    .finish {
+        top: 8px;
+        right: 8px;
+    }
+    .root .finish select,
+    .root .finish button {
+        padding: 0 6px;
+        font-size: 11px;
     }
 }

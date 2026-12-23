@@ -773,7 +773,7 @@ export function SceneGraph() {
                 shadow-bias={-0.001}
             />
             <directionalLight position={[-10, 10, -5]} intensity={directionalIntensity * 0.4 * (perfectRenderEnabled ? perfectLightScale : 1)} />
-            <hemisphereLight intensity={0.4} groundColor="#444" />
+            <hemisphereLight intensity={Math.min(0.4, ambientIntensity * 0.5)} groundColor="#444" />
 
             {/* Perfect Render Environment - HDR, SpotLights, ContactShadows */}
             <PerfectRenderEnvironment />

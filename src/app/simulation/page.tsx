@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
+import { CONCERT_LIGHTS, DEFAULT_SPILL } from '@/lib/stage-lighting';
 import ClientControls from '@/components/client/ClientControls';
 import { VideoControls } from '@/components/client/VideoControls';
 import { ViewSwitcher } from '@/components/client/ViewSwitcher';
@@ -46,8 +47,10 @@ function SimulationContent() {
                         nulls: project.nulls || [],
                         rigs: project.rigs || [],
                         rigValues: {}, // 客戶端從各機關的 defaultValue 開始
-                        // Force update render mode or other settings if desired, 
-                        // but usually we keep user's local preference or default.
+                        ambientIntensity: project.ambientIntensity ?? CONCERT_LIGHTS.ambientIntensity,
+                        directionalIntensity: project.directionalIntensity ?? CONCERT_LIGHTS.directionalIntensity,
+                        envIntensity: project.envIntensity ?? CONCERT_LIGHTS.envIntensity,
+                        ledSpillIntensity: project.ledSpillIntensity ?? DEFAULT_SPILL,
                     });
                     console.log('Project loaded successfully:', project.name);
                 } else {

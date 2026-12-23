@@ -176,7 +176,7 @@ export function ReflectionControls() {
                         ))}
                     </select>
                 </div>
-                <SliderRow label="環境強度" value={envIntensity} min={0} max={3} step={0.1} onChange={setEnvIntensity} />
+                <SliderRow label="環境強度" value={envIntensity} min={0} max={3} step={0.01} onChange={setEnvIntensity} />
             </div>
 
             {/* 聚光燈 section 已移至「💡 燈光系統」面板 */}

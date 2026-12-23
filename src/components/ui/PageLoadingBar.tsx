@@ -10,10 +10,12 @@ import { usePathname } from 'next/navigation';
 export function PageLoadingBar() {
   const pathname = usePathname();
   const [progress, setProgress] = useState(0);
-  const [phase, setPhase] = useState<'loading' | 'complete' | 'fadeout' | 'done'>('loading');
+  // Quick preview owns its GPU initialization state. Don't cover an already
+  // interactive stage with the timed site-wide splash screen.
+  const [phase, setPhase] = useState<'loading' | 'complete' | 'fadeout' | 'done'>(pathname === '/v2' ? 'done' : 'loading');
   const [mode, setMode] = useState<'initial' | 'route'>('initial');
   const prevPathname = useRef(pathname);
-  const isFirstLoad = useRef(true);
+  const isFirstLoad = useRef(pathname !== '/v2');
   const routeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── Initial page load ──

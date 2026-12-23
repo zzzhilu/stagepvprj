@@ -9,7 +9,8 @@ import { useMemo, useEffect, useRef, forwardRef, useImperativeHandle } from 'rea
 import { getProceduralVenue } from '@/lib/procedural';
 import { useFrame } from '@react-three/fiber';
 import { applyFinish, finishNames } from '@/lib/procedural/finishes';
-import { venueChair, buildVenue, disposeVenue } from '@/lib/procedural/build';
+import { buildVenue, disposeVenue } from '@/lib/procedural/build';
+import { SeatBank } from '@/lib/procedural/seat-bank';
 
 /** 功能材質(LED/投影)有自己的渲染路徑,不套用參數微調(與 MaterialPanel 一致) */
 const SPECIAL_MATERIALS: MaterialId[] = ['emissive', 'emissiveMesh', 'projectionScreen'];
@@ -39,7 +40,9 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
         Object.hasOwn(finishNames, object.venueFinish) ? object.venueFinish : undefined;
     const styled = !!finish && renderMode === 'beauty';
     const styleMain = styled && object.material_id === 'matteGray' && !Object.keys(object.materialOverrides ?? {}).length;
-    const built = useMemo(() => (def ? buildVenue(def.spec, finish) : null), [def, finish]);
+    const { venueOverhead, venuePA } = object;
+    const built = useMemo(() => def ? buildVenue(def.spec, finish, { venueOverhead, venuePA }) : null,
+        [def, finish, venueOverhead, venuePA]);
     useEffect(() => () => { if (built) disposeVenue(built); }, [built]);
 
     // renderMode 對應的材質工廠(wireframe / clay 統一外觀;beauty 走材質庫)
@@ -122,34 +125,14 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
         [mainMaterial, ...fixedMaterials.values()].forEach(m => setPlanarReflection(m, on));
     }, [mainMaterial, fixedMaterials, object.planarReflector, perfectRenderEnabled, renderMode]);
 
-    // 座椅 InstancedMesh:矩陣一次寫入
-    const seatMeshes = useMemo(() => {
-        if (!built) return [];
-        return built.seats.map(s => {
-            const mesh = new THREE.InstancedMesh(s.geometry, fixedMaterials.get(s.material), s.matrices.length);
-            s.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-            mesh.instanceMatrix.needsUpdate = true;
-            mesh.computeBoundingSphere();
-            return mesh;
-        });
-    }, [built, fixedMaterials]);
-    // InstancedMesh.dispose() 只釋放實例緩衝;椅子幾何為共用單例,不在此釋放
-    useEffect(() => () => { seatMeshes.forEach(m => m.dispose()); }, [seatMeshes]);
+    const banks = useMemo(() => (built?.seats ?? []).map(s =>
+        new SeatBank(s, finish, fixedMaterials.get(s.material))), [built, finish, fixedMaterials]);
+    useEffect(() => () => { banks.forEach(bank => bank.mesh.dispose()); }, [banks]);
 
-    // Conservative whole-bank LOD. Keep the original geometry for close views and final quality.
-    const closeSeat = venueChair(finish, false);
-    const farSeat = venueChair(finish, true);
-    const eye = useMemo(() => new THREE.Vector3(), []);
+    // Perfect render uses additional mirror/cube cameras, so keep every seat
+    // in those passes. Clay and wireframe retain their original geometry.
     useFrame(({ camera }) => {
-        if (!groupRef.current || !seatMeshes.length) return;
-        camera.getWorldPosition(eye);
-        groupRef.current.worldToLocal(eye);
-        for (const mesh of seatMeshes) {
-            if (!mesh.boundingBox) mesh.computeBoundingBox();
-            const threshold = mesh.geometry === closeSeat ? 16 : 13;
-            mesh.geometry = !perfectRenderEnabled && renderMode === 'beauty' &&
-                mesh.boundingBox!.distanceToPoint(eye) > threshold ? farSeat : closeSeat;
-        }
+        for (const bank of banks) bank.update(camera, perfectRenderEnabled || renderMode !== 'beauty');
     });
 
     const inst = object.instances[0] || { pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
@@ -177,7 +160,7 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
                     receiveShadow={perfectRenderEnabled}
                 />
             ))}
-            {seatMeshes.map((m, i) => (
+            {banks.map(({ mesh: m }, i) => (
                 <primitive key={`seats-${i}`} object={m} />
             ))}
         </group>

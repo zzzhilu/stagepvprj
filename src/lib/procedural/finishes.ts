@@ -178,7 +178,7 @@ const palettes: Record<Finish, Record<Skin, number>> = {
 
 // Use the dominant face axis in metres. This also fixes the normalized box UVs
 // stretching a single panel across a 35 metre wall.
-export function dress(g: T.BufferGeometry, role: Skin, finish: Finish, chair = false) {
+export function dress(g: T.BufferGeometry, role: Skin, finish: Finish, chair = false, guide = false) {
     const pos = g.attributes.position,
         normal = g.attributes.normal;
     const coords = new Float32Array(pos.count * 3),
@@ -214,7 +214,7 @@ export function dress(g: T.BufferGeometry, role: Skin, finish: Finish, chair = f
         colors[i * 4] = Math.round(255 * color.r * shade);
         colors[i * 4 + 1] = Math.round(255 * color.g * shade);
         colors[i * 4 + 2] = Math.round(255 * color.b * shade);
-        colors[i * 4 + 3] = 255;
+        colors[i * 4 + 3] = guide ? 255 : 0;
     }
     g.setAttribute('finishUV', new T.BufferAttribute(coords, 3));
     g.setAttribute('finishTint', new T.BufferAttribute(colors, 4, true));
@@ -222,22 +222,22 @@ export function dress(g: T.BufferGeometry, role: Skin, finish: Finish, chair = f
 }
 
 export function applyFinish(mat: T.MeshStandardMaterial) {
-    const added = addShaderPatch(mat, 'venue-pbr-1', (shader) => {
+    const added = addShaderPatch(mat, 'venue-pbr-2', (shader) => {
         shader.uniforms.venueMap = { value: finishAtlas() };
         shader.vertexShader =
             `attribute vec3 finishUV; attribute vec4 finishTint;
-            varying vec3 vFinishUV,vFinishTint;
+            varying vec3 vFinishUV; varying vec4 vFinishTint;
         ` +
             shader.vertexShader.replace(
                 '#include <begin_vertex>',
                 `
             #include <begin_vertex>
-            vFinishUV=finishUV;vFinishTint=finishTint.rgb;`,
+            vFinishUV=finishUV;vFinishTint=finishTint;`,
             );
         shader.fragmentShader =
             `#define VENUE_FINISHED
             uniform highp sampler2DArray venueMap;
-            varying vec3 vFinishUV,vFinishTint;
+            varying vec3 vFinishUV; varying vec4 vFinishTint;
         ` +
             shader.fragmentShader
                 .replace(
@@ -245,10 +245,30 @@ export function applyFinish(mat: T.MeshStandardMaterial) {
                     `
             #include <color_fragment>
             vec4 venueSurface=texture(venueMap,vFinishUV);
-            diffuseColor.rgb=vFinishTint*venueSurface.r;`,
+            diffuseColor.rgb=vFinishTint.rgb*venueSurface.r;`,
                 )
                 .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=venueSurface.g;')
-                .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=venueSurface.b;');
+                .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=venueSurface.b;')
+                .replace(
+                    '#include <opaque_fragment>',
+                    `
+            // Cheap angular reflection of the dim house lights. Zero ambient
+            // also extinguishes this term. Match /v2's view-dependent band.
+            vec3 eyeRay = -normalize(vViewPosition);
+            float reflectedY = inverseTransformDirection(reflect(eyeRay,normal),viewMatrix).y;
+            float grazing = 1.0 - abs(dot(eyeRay,normal));
+            float strip = 1.0 - smoothstep(.025,.25,abs(reflectedY-.26));
+            float metal = smoothstep(.26,.66,venueSurface.b);
+            vec3 houseLevel = min(ambientLightColor * 100.,vec3(1.));
+            // The editor's direct ACES output compresses near-black values.
+            #ifdef TONE_MAPPING
+                houseLevel *= 2.1;
+            #endif
+            outgoingLight += vec3(.078,.05,.026) * vFinishTint.a * houseLevel;
+            vec3 serviceLight = vec3(.021,.028,.038) * houseLevel;
+            outgoingLight += serviceLight * metal * (1. - venueSurface.g) * (.21 + .45*grazing + 1.55*strip);
+            #include <opaque_fragment>`,
+                );
     });
     if (added) mat.needsUpdate = true;
 }

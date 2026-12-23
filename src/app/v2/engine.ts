@@ -5,6 +5,7 @@ import {
     min,
     cameraPosition,
     positionLocal,
+    reflect,
     int,
     float,
     max,
@@ -20,10 +21,13 @@ import {
     vec3,
 } from 'three/tsl';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { buildVenue, disposeVenue, venueChair } from '@/lib/procedural/build';
+import { buildVenue, disposeVenue } from '@/lib/procedural/build';
+import { SeatBank } from '@/lib/procedural/seat-bank';
 import { defaultFinish, finishAtlas, skinLayer, type Finish } from '@/lib/procedural/finishes';
 import { PROCEDURAL_VENUES } from '@/lib/procedural';
 import { isMobileDevice } from '@/lib/device';
+import { TMC_DECK, TMC_GRID_BOTTOM } from '@/lib/procedural/venues/tmc-rig';
+import { CONCERT_LIGHTS, DEFAULT_SPILL, WORK_LIGHTS } from '@/lib/stage-lighting';
 
 export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL = false) {
     const mobile = isMobileDevice();
@@ -36,19 +40,19 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     const canvas = renderer.domElement;
     host.appendChild(canvas);
     const scene = new T.Scene();
-    scene.background = new T.Color(0x090b12);
+    scene.background = new T.Color(0x000000);
     const camera = new T.PerspectiveCamera(48, 1, 0.08, 180);
     const controls = new OrbitControls(camera, canvas);
     controls.minDistance = 1;
     controls.maxDistance = 70;
-    controls.maxPolarAngle = Math.PI * 0.51;
-    const house = new T.HemisphereLight(0xe3ebff, 0x958797, 1.2);
+    const house = new T.HemisphereLight(0xe3ebff, 0x958797, CONCERT_LIGHTS.ambientIntensity);
     scene.add(house);
-    const key = new T.DirectionalLight(0xe0ebff, 1.8);
+    const key = new T.DirectionalLight(0xe0ebff, CONCERT_LIGHTS.directionalIntensity);
     key.position.set(-3, 9, 3);
     scene.add(key);
     const clock = uniform(0),
-        power = uniform(1),
+        power = uniform(DEFAULT_SPILL),
+        screenOn = uniform(1),
         propPower = uniform(1);
     const center = uniform(new T.Vector3()),
         width = uniform(18);
@@ -57,6 +61,26 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     placeholder.colorSpace = T.SRGBColorSpace;
     const sample = texture(placeholder as T.Texture);
     const custom = uniform(0);
+    const gpu = 'isWebGPUBackend' in renderer.backend;
+    function readSignal(coords: T.Node) {
+        const pixel = sample.sample(coords);
+        return pixel.rgb.mul(pixel.a);
+    }
+
+    // Reduce the whole media height once per new source frame. One filtered
+    // lookup now drives a surface pixel, even for high-resolution video.
+    // Square-root encoding keeps near-black variation on RGBA8-only devices.
+    const zones = new T.RenderTarget(16, 1, { depthBuffer: false, stencilBuffer: false });
+    const reduce = new T.MeshBasicNodeMaterial({ depthTest: false, depthWrite: false, toneMapped: false });
+    let sum: T.Node = vec3(0);
+    for (let i = 0; i < 16; i++) {
+        const offset = (i % 2 ? 1 : -1) / 64;
+        sum = sum.add(readSignal(vec2(uv().x.add(offset), (i + 0.5) / 16)));
+    }
+    reduce.colorNode = sum.div(16).sqrt();
+    const reduceQuad = new T.QuadMesh(reduce);
+    let zonesDirty = true;
+
     // The LED wall and spill share the same inputs in WGSL and GLSL.
     function pattern(p: ReturnType<typeof uv> | ReturnType<typeof vec2> | ReturnType<typeof vec2>['xy']) {
         const x = p.x,
@@ -85,7 +109,7 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     }
     const screenMat = new T.MeshBasicNodeMaterial({ side: T.DoubleSide });
 
-    screenMat.colorNode = mix(pattern(uv()), sample.sample(uv()).rgb, custom);
+    screenMat.colorNode = mix(pattern(uv()), readSignal(uv()), custom).mul(screenOn);
     const screen = new T.Mesh(new T.PlaneGeometry(), screenMat);
     const caseCenter = uniform(new T.Vector3());
     const prop = new T.Mesh(new T.BoxGeometry(1.8, 1.3, 1.5), surface(0x555866, true));
@@ -95,6 +119,7 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     scene.add(room);
     let cleanup = () => {};
     let playing = true,
+        settle = false,
         frame = 0,
         last = 0;
     let media: HTMLVideoElement | undefined;
@@ -103,7 +128,8 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     let videoFrame = 0;
     function onVideoFrame() {
         if (!media || signal.aborted) return;
-        request();
+        zonesDirty = true;
+        if (screenOn.value) request();
         videoFrame = media.requestVideoFrameCallback(onVideoFrame);
     }
     function surface(color: number, isProp = false, hasDeck = false) {
@@ -143,29 +169,46 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             mat.roughnessNode = mix(0.84, 0.36, hardware);
             mat.metalnessNode = hardware.mul(0.55);
         }
+        // A dim, cool reflection of the service lights on the metal only.
+        // Its narrow horizontal band moves over the bars as the eye moves.
+        const eye = positionWorld.sub(cameraPosition).normalize();
+        const reflectedY = reflect(eye, normalWorld).y;
+        const grazing = float(1).sub(abs(eye.dot(normalWorld)));
+        const strip = float(1).sub(smoothstep(0.025, 0.25, abs(reflectedY.sub(0.26))));
+        const metal = smoothstep(0.26, 0.66, mat.metalnessNode!);
+        const ambientSpecular = vec3(0.021, 0.028, 0.038)
+            .mul(metal)
+            .mul(float(1).sub(mat.roughnessNode!))
+            .mul(grazing.mul(0.45).add(strip.mul(1.55)).add(0.21));
+
         const diff = center.sub(positionWorld);
         const local = diff.x.negate().div(width).add(0.5).clamp(0.06, 0.94);
         const ray = vec3(diff.x.add(local.sub(0.5).mul(width)), diff.y, diff.z);
         const falloff = float(1).div(ray.dot(ray).div(width.mul(width).mul(0.24)).add(1));
         const incidence = max(0, normalWorld.dot(ray.normalize())).mul(0.88).add(0.12);
-        const px = vec2(local, 0.5);
-        const film = sample
-            .sample(vec2(local, 0.25))
-            .rgb.add(sample.sample(px).rgb)
-            .add(sample.sample(vec2(local, 0.75)).rgb)
-            .div(3);
+        const zone = texture(zones.texture, vec2(local, 0.5)).rgb;
+        const film = zone.mul(zone);
         const soft = mix(
             vec3(0.015, 0.18, 1),
             vec3(1, 0.045, 0.19),
             smoothstep(0.18, 0.82, local.add(sin(clock).mul(0.2))),
         );
         const tint = mix(soft.mul(0.32), film, custom);
+        // Small bounced component behind the LED. Keep black curtains black.
+        const forward = smoothstep(-0.1, 0.18, ray.normalize().z.negate()).mul(0.98).add(0.02);
+        const output = power.mul(screenOn);
         mat.emissiveNode = tint
             .mul(falloff)
             .mul(incidence)
-            .mul(power)
-            .mul(isProp ? propPower : float(1))
-            .mul(isProp ? float(0.75) : pbr.a.mul(pbr.r.mul(0.8).add(0.35)));
+            .mul(forward)
+            .mul(output)
+            .mul(smoothstep(0.3, 1, power).mul(0.55).add(0.45))
+            .mul(isProp ? propPower.mul(metal.mul(0.75).add(0.2)) : pbr.a.mul(pbr.r.mul(0.8).add(0.35)))
+            .add(ambientSpecular);
+        if (!isProp)
+            mat.emissiveNode = mat.emissiveNode.add(
+                vec3(0.078, 0.05, 0.026).mul(attribute('finishTint', 'vec4').a),
+            );
         if (hasDeck) {
             // Intersect the reflected eye ray with the actual LED plane. Only the
             // deck batch samples this approximation, with no second scene pass.
@@ -181,8 +224,8 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
                 .mul(smoothstep(0.9, 0.98, normalWorld.y))
                 .mul(pbr.a);
             const coord = screenUV.clamp(0, 1);
-            const reflected = mix(pattern(coord), sample.sample(coord).rgb, custom);
-            const glint = reflected.mul(mask).mul(float(1).sub(pbr.g)).mul(pbr.r).mul(0.36).mul(power);
+            const reflected = mix(pattern(coord), readSignal(coord), custom);
+            const glint = reflected.mul(mask).mul(float(1).sub(pbr.g)).mul(pbr.r).mul(0.36).mul(output);
             const q = abs(positionWorld.xz.sub(caseCenter.xz)).sub(vec2(0.9, 0.75));
             const distance = max(q, vec2(0)).length();
             const contact = smoothstep(0.0, 0.65, distance).mul(0.7).add(0.3);
@@ -192,57 +235,82 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         return mat;
     }
 
-    const banks: T.InstancedMesh[] = [];
+    const banks: SeatBank[] = [];
     let view = 0,
         large = true,
         tmc = false;
     function setView(id: number) {
         view = id;
+        // Only upward-looking presets need to orbit below the target.
+        controls.maxPolarAngle = id === 4 || (id === 2 && tmc) ? Math.PI - 0.025 : Math.PI * 0.51;
         const span = width.value,
             z = center.value.z;
-        const distance = span * 1.32;
+        const distance = span * (tmc ? 1.55 : 1.32);
         const back = tmc ? 35 : large ? 34 : 16;
         const eye = Math.min(back, z + distance);
         if (id === 0) camera.position.set(0, large ? 5 : 2.95, eye);
         if (id === 1) camera.position.set(-span * 0.64, large ? 6.5 : 3.8, z + span * 1.18);
         if (id === 2) camera.position.set(0, large ? 3.1 : 2.6, z + span * 0.27);
-        controls.target.set(0, id === 2 ? 3 : center.value.y, id === 2 ? 18 : z + 1);
+        controls.target.set(0, id === 2 ? (tmc ? 8 : 3) : center.value.y, id === 2 ? 18 : z + 1);
+        if (tmc && id === 0) controls.target.y = 7.6;
         if (id === 3) {
             camera.position.set(1.9, 2.8, tmc ? -7 : 1.2);
             controls.target.set(0, tmc ? 1.25 : 1, tmc ? -10 : -2.6);
         }
+        if (id === 4) {
+            camera.position.set(0, tmc ? 2.2 : 1.8, tmc ? -3.8 : large ? 5 : 2.5);
+            controls.target.set(0, tmc ? TMC_GRID_BOTTOM : large ? 13.9 : 6.9, tmc ? -15.5 : -4.5);
+        }
+        updateLens();
         controls.update();
         request();
     }
     const base = surface(0xffffff),
         deck = surface(0xffffff, false, true);
-    let finish: Finish = 'graphite';
-    function venue(id: string, selection: Finish = defaultFinish(id), keepCamera = false) {
-        finish = selection;
+    // WebGL's TSL builder inserts the video sRGB conversion when compiling
+    // the material. Keep separate shader keys for video and image uploads.
+    // WebGPU uses native sRGB textures for both and can reuse the pipeline.
+    const sourceMaterials = [screenMat, reduce, deck];
+    let usingVideo = false;
+    if (!gpu) {
+        for (const mat of sourceMaterials) {
+            const key = mat.customProgramCacheKey.bind(mat);
+            mat.customProgramCacheKey = () => key() + (usingVideo ? '|video' : '|still');
+        }
+    }
+    function setSource(tex: T.Texture) {
+        sample.value = tex;
+        custom.value = +(tex !== placeholder);
+        const video = tex instanceof T.VideoTexture;
+        if (!gpu && usingVideo !== video) {
+            usingVideo = video;
+            for (const mat of sourceMaterials) mat.needsUpdate = true;
+        }
+        zonesDirty = true;
+    }
+    function venue(id: string, finish: Finish = defaultFinish(id), keepCamera = false) {
         cleanup();
         const def = PROCEDURAL_VENUES.find((v) => v.id === id)!;
         tmc = id === 'tmc';
         large = id !== 'tour-club';
         width.value = tmc ? 24 : large ? 19 : 9.6;
-        const floor = tmc ? 1.25 : 1;
+        const floor = tmc ? TMC_DECK : 1;
         center.value.set(0, floor + width.value * 0.225, tmc ? -21 : -8.8);
         screen.position.copy(center.value);
         screen.scale.set(width.value, width.value * 0.43, 1);
         prop.position.set(width.value * 0.23, floor + 0.65, tmc ? -10 : -2.2);
         caseCenter.value.copy(prop.position);
-        const built = buildVenue(def.spec, finish);
+        const built = buildVenue(def.spec, finish, { venueOverhead: true, venuePA: true });
         for (const g of built.groups)
             room.add(new T.Mesh(g.geometry, g.material === 'blackPlastic' ? deck : base));
         for (const s of built.seats) {
-            const mesh = new T.InstancedMesh(venueChair(finish, true), base, s.matrices.length);
-            s.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-            mesh.computeBoundingBox();
-            banks.push(mesh);
-            room.add(mesh);
+            const bank = new SeatBank(s, finish, base);
+            banks.push(bank);
+            room.add(bank.mesh);
         }
         cleanup = () => {
             room.clear();
-            banks.forEach((m) => m.dispose());
+            banks.forEach((bank) => bank.mesh.dispose());
             banks.length = 0;
             disposeVenue(built);
         };
@@ -255,28 +323,47 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         if (signal.aborted || document.hidden) return;
         if (playing) clock.value += Math.min(0.05, (now - last) * 0.001);
         last = now;
-        for (const mesh of banks) {
-            const limit = mesh.geometry === venueChair(finish, false) ? 16 : 13;
-            mesh.geometry =
-                mesh.boundingBox!.distanceToPoint(camera.position) > limit
-                    ? venueChair(finish, true)
-                    : venueChair(finish, false);
+        for (const bank of banks) bank.update(camera);
+        const videoNeedsPolling = playing && media && typeof media.requestVideoFrameCallback !== 'function';
+        if (screenOn.value && power.value > 0 && (zonesDirty || videoNeedsPolling)) {
+            const target = renderer.getRenderTarget();
+            try {
+                renderer.setRenderTarget(zones);
+                reduceQuad.render(renderer);
+                zonesDirty = false;
+            } finally {
+                renderer.setRenderTarget(target);
+            }
         }
         renderer.render(scene, camera);
-        if (playing && (!custom.value || (media && typeof media.requestVideoFrameCallback !== 'function')))
-            request();
+        if (playing && screenOn.value && (!custom.value || videoNeedsPolling)) {
+            schedule();
+        } else if (settle && (!playing || !screenOn.value || !media)) {
+            // WebKit can leave a single WebGL draw queued until another frame
+            // is submitted. Present one final static frame, then go fully idle.
+            settle = false;
+            schedule();
+        }
     }
     function request() {
+        settle = true;
+        schedule();
+    }
+    function schedule() {
         if (!frame && !signal.aborted) frame = requestAnimationFrame(draw);
+    }
+    function updateLens() {
+        // Maintain horizontal framing in portrait, including the outer side grids.
+        const horizontal = view === 4 ? (tmc ? 0.8 : 1.2) : tmc && view === 0 ? 0.7 : 0.6;
+        camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.max(view === 4 ? 0.5 : 0.445, horizontal / camera.aspect)));
+        camera.updateProjectionMatrix();
     }
     function resize() {
         const w = host.clientWidth,
             h = host.clientHeight;
         if (!w || !h) return;
         camera.aspect = w / h;
-        // Keep a minimum horizontal field of view when rotating into portrait.
-        camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.max(0.445, 0.6 / camera.aspect)));
-        camera.updateProjectionMatrix();
+        updateLens();
         renderer.setPixelRatio(
             Math.min(devicePixelRatio, mobile ? 1.5 : 2, Math.sqrt((mobile ? 1800000 : 4100000) / (w * h))),
         );
@@ -292,7 +379,14 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     }
     const observer = new ResizeObserver(resize);
     observer.observe(host);
-    controls.addEventListener('change', request);
+    function onCameraChange() {
+        if ((view === 4 || (view === 2 && tmc)) && camera.position.y < 1.45) {
+            camera.position.y = 1.45;
+            camera.lookAt(controls.target);
+        }
+        request();
+    }
+    controls.addEventListener('change', onCameraChange);
     document.addEventListener('visibilitychange', visibility);
     resize();
     signal.addEventListener(
@@ -302,6 +396,7 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             cancelAnimationFrame(frame);
             observer.disconnect();
             document.removeEventListener('visibilitychange', visibility);
+            controls.removeEventListener('change', onCameraChange);
             controls.dispose();
             cleanup();
             release();
@@ -311,6 +406,8 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             prop.material.dispose();
             base.dispose();
             deck.dispose();
+            zones.dispose();
+            reduce.dispose();
             placeholder.dispose();
             renderer.dispose();
             canvas.remove();
@@ -318,12 +415,17 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         { once: true },
     );
     return {
-        backend: 'isWebGPUBackend' in renderer.backend ? 'WebGPU' : 'WebGL 2',
+        backend: gpu ? 'WebGPU' : 'WebGL 2',
         venue,
         setView,
         workLight(on: boolean) {
-            house.intensity = on ? 2.55 : 1.2;
-            key.intensity = on ? 3.2 : 1.8;
+            const lights = on ? WORK_LIGHTS : CONCERT_LIGHTS;
+            house.intensity = lights.ambientIntensity;
+            key.intensity = lights.directionalIntensity;
+            request();
+        },
+        blackout(on: boolean) {
+            screenOn.value = +!on;
             request();
         },
         light(v: number) {
@@ -335,9 +437,9 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             request();
         },
         async play(on: boolean) {
-            playing = on;
             if (on) await media?.play();
             else media?.pause();
+            playing = on;
             request();
         },
         async file(file?: File) {
@@ -346,10 +448,9 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
                 release();
                 release = () => {};
                 media = undefined;
-                sample.value = placeholder;
-                custom.value = 0;
+                setSource(placeholder);
                 request();
-                return;
+                return true;
             }
             const url = URL.createObjectURL(file);
             let video: HTMLVideoElement | undefined, tex: T.Texture | undefined;
@@ -367,9 +468,10 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
                 URL.revokeObjectURL(url);
             };
             try {
-                if (file.type.startsWith('video/')) {
+                if (file.type.startsWith('video/') || (!file.type && /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name))) {
                     video = document.createElement('video');
                     video.muted = true;
+                    video.defaultMuted = true;
                     video.playsInline = true;
                     video.loop = true;
                     video.src = url;
@@ -381,18 +483,19 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
                 } else tex = await new T.TextureLoader().loadAsync(url);
                 if (signal.aborted || token !== generation) {
                     free();
-                    return;
+                    return false;
                 }
                 tex.colorSpace = T.SRGBColorSpace;
                 release();
                 release = free;
                 media = video;
-                sample.value = tex;
-                custom.value = 1;
+                setSource(tex);
                 if (media && typeof media.requestVideoFrameCallback === 'function') onVideoFrame();
                 request();
+                return true;
             } catch (error) {
                 free();
+                if (signal.aborted || token !== generation) return false;
                 throw error;
             }
         },

@@ -1,7 +1,7 @@
 'use client';
 
 import { finishNames } from '@/lib/procedural/finishes';
-import { isProceduralPath } from '@/lib/procedural';
+import { getProceduralVenue, isProceduralPath } from '@/lib/procedural';
 import { useStore, StageObject } from '@/store/useStore';
 import {
     MATERIAL_LIBRARY,
@@ -67,6 +67,7 @@ export function MaterialPanel({ object }: { object: StageObject }) {
     const updateObject = useStore((s) => s.updateObject);
 
     const def = MATERIAL_LIBRARY[object.material_id];
+    const venue = getProceduralVenue(object.model_path);
     const o = object.materialOverrides ?? {};
     const isSpecial = SPECIAL_MATERIALS.includes(object.material_id);
 
@@ -102,6 +103,20 @@ export function MaterialPanel({ object }: { object: StageObject }) {
                         {Object.entries(finishNames).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
                     </select>
                     <small className="block mt-1">手動材質與微調會優先套用在牆面。選水泥灰並清除微調可恢復預設牆面。</small>
+                </label>
+            )}
+            {venue && 'overhead' in venue.spec && (
+                <label className="flex min-h-11 items-center gap-2 text-xs text-gray-200">
+                    <input type="checkbox" className="size-5 accent-violet-500" checked={!!object.venueOverhead}
+                        onChange={e => updateObject(object.id, { venueOverhead: e.target.checked })} />
+                    母桁架與觀眾區鋼構
+                </label>
+            )}
+            {venue && 'pa' in venue.spec && (
+                <label className="flex min-h-11 items-center gap-2 text-xs text-gray-200">
+                    <input type="checkbox" className="size-5 accent-violet-500" checked={!!object.venuePA}
+                        onChange={e => updateObject(object.id, { venuePA: e.target.checked })} />
+                    場館線陣列與低音喇叭
                 </label>
             )}
             {/* 基底材質球網格 */}
