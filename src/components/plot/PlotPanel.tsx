@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { canPlace } from '@/lib/stage-kit';
 import { followsCue } from '@/lib/stage-cue';
@@ -128,6 +128,12 @@ export function PlotPanel({
     actions?: React.ReactNode;
 }) {
     const p = usePlot();
+    const contents = useRef<HTMLDivElement>(null);
+    // On phones the category tabs stay pinned above the scrolled shelf. A
+    // fresh session or category starts at row one, repeated placements don't.
+    useLayoutEffect(() => {
+        if (p.panel === 'library' && contents.current) contents.current.scrollTop = 0;
+    }, [p.panel, p.tab, p.previous]);
     const count = useStore((s) => s.stageObjects.filter(canPlace).length);
     const cue = useStore((s) => s.cues.find((c) => c.id === s.activeCueId)?.name);
     const canFocus = useStore((s) => s.stageObjects.some((o) => o.id === s.selectedObjectId && canPlace(o)));
@@ -230,7 +236,7 @@ export function PlotPanel({
                         {p.collapsed ? '＋' : '−'}
                     </button>
                 </div>
-                <div className={css.inside} key={p.panel}>
+                <div ref={contents} className={css.inside} key={p.panel}>
                     {p.panel !== 'cue' && <TargetFields />}
                     {p.panel === 'library' ? (
                         <>

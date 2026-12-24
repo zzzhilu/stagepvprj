@@ -199,6 +199,9 @@ def test(browser,profile):
         press('近看');shot('violin')
         press('模型庫');press('載入管弦排練範例')
         modelCount(17);shot('orchestra')
+        # A mobile shelf previously stayed scrolled down to the example button.
+        for name in ['薩克斯風手','坐姿小提琴手']:
+            assert button(name).evaluate('e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}'),(profile,name)
         initial=scene()
         assert [len(c['transforms']) for c in initial['cues']]==[1,1,1]
         press('Cue');tap(page.get_by_role('button',name='薩克斯風獨奏',exact=False))
