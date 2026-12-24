@@ -3,7 +3,7 @@ import { CONCERT_LIGHTS, DEFAULT_SPILL } from '@/lib/stage-lighting';
 import { persist, createJSONStorage, type PersistStorage } from 'zustand/middleware';
 import * as THREE from 'three';
 import { rebaseLinks, rebaseLightLink } from '@/lib/stage-links';
-import { capturePoses, followsCue, seedTrack } from '@/lib/stage-cue';
+import { capturePoses, followsCue, recalledPose, seedTrack } from '@/lib/stage-cue';
 import type { MaterialId, MaterialOverrides } from '@/lib/materials';
 import { nullLocalMatrix, nullWorldMatrix, reparentTransform, isSelfOrDescendant, rigValue, validRigTarget, withoutRigValues } from '@/lib/rig-utils';
 
@@ -855,7 +855,7 @@ export const useStore = create<State>()(
                         moved = true;
                         return {
                             ...obj,
-                            instances: [{ ...prev, pos: t.pos, rot: t.rot, scale: t.scale }, ...obj.instances.slice(1)],
+                            instances: [recalledPose({ ...prev, pos: t.pos, rot: t.rot, scale: t.scale }), ...obj.instances.slice(1)],
                         };
                     });
                     const lights = new Map(cue.lightStates?.map(l => [l.id, l]));

@@ -7,6 +7,7 @@ import { controlsFor, createRigPose, readRigPose, nullWorldMatrix, type Vec3 } f
 import { renderTree, instanceBase, gizmoBase, rigSets, ModelMotion, type Placement } from '@/lib/stage-motion';
 import { deckTop } from '@/lib/stage-kit';
 import { animatedByTimeline } from '@/lib/stage-timeline';
+import { isRecalledPose } from '@/lib/stage-cue';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import type { pickRenderer } from './pick-renderer';
 import { KitContacts } from './KitContacts';
@@ -75,7 +76,8 @@ function Model({ item, index, ...context }: ModelProps & { item: Placement; inde
         const g = group.current;
         if (!g) return;
         const s = useStore.getState();
-        if (motion.update(g, base, sets, s.rigValues, dt, selected || animatedByTimeline(object))) invalidate();
+        const snap = selected || animatedByTimeline(object) || (!!plotting && !isRecalledPose(object.instances[index]));
+        if (motion.update(g, base, sets, s.rigValues, dt, snap)) invalidate();
     }, -2);
 
     useEffect(() => {

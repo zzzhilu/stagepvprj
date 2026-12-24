@@ -197,6 +197,17 @@ test('mirroring, filtered models, legacy cycles and linked children',()=>{
     const broken=stageTree([],[node('x',1,'y'),node('y',2,'x')],false,[]);
     assert.equal(broken.get(null).children.length,1);
 });
+test('the first manual Cue after an idle interval glides, while direct positioning and seeks snap',()=>{
+    const m=new ModelMotion(), g=new THREE.Group(), sets=[], values={};
+    m.update(g,inst(0),sets,values,0);
+    const target=inst(10);
+    assert.equal(m.update(g,target,sets,values,20),true);
+    assert.ok(g.position.x>0 && g.position.x<2,g.position.x);
+    for(let i=0;i<150;i++)m.update(g,target,sets,values,1/60);
+    assert.equal(g.position.x,10);
+    assert.equal(m.update(g,inst(-5),sets,values,1/60,true),false);
+    assert.equal(g.position.x,-5);
+});
 test('a stationary target converges after an isolated Cue and stops requesting frames',()=>{
     const m=new ModelMotion(), g=new THREE.Group(), sets=[], values={};
     m.update(g,inst(0),sets,values,0);

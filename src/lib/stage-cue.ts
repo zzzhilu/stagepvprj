@@ -1,4 +1,15 @@
-import type { ObjectTransform, StageCue, StageObject } from '@/store/useStore';
+import type { Instance, ObjectTransform, StageCue, StageObject } from '@/store/useStore';
+
+// The placement cursor commits immediately. Only Cue recalls glide between
+// authored positions. Keep this hint out of the project and undo payload.
+const recalled = new WeakSet<Instance>();
+export function recalledPose(pose: Instance) {
+    recalled.add(pose);
+    return pose;
+}
+export function isRecalledPose(pose: Instance) {
+    return recalled.has(pose);
+}
 
 // Undefined is intentional. Projects authored before placement tools always
 // stored the first instance of every object and must still play that way.

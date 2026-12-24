@@ -171,7 +171,11 @@ export class ModelMotion {
             this.init = true;
         } else {
             const speed = 5 / T.MathUtils.clamp(this.basePosition.distanceTo(this.goal) * 0.1, 0.5, 1.5);
-            const amount = T.MathUtils.clamp(dt * speed, 0, 1);
+            // With a demand-driven canvas the first delta includes all the
+            // time spent asleep *before* the Cue was tapped. Start at one
+            // small frame and keep the subsequent easing frame-rate independent.
+            const elapsed = T.MathUtils.clamp(dt, 0, this.inMotion ? .2 : 1 / 60);
+            const amount = -Math.expm1(-elapsed * speed);
             this.basePosition.lerp(this.goal, amount);
             this.baseOrientation.slerp(this.goalOrientation, amount);
         }

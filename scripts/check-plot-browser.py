@@ -16,6 +16,19 @@ def test(browser,profile):
     page=browser.new_page(viewport={'width':width,'height':height},has_touch=touch,is_mobile=touch)
     page.set_default_timeout(8500)
     messages=[]
+    profile_frames=os.getenv('STAGE_PLOT_PROFILE')=='1'
+    if profile_frames:
+        # Count drawing, not merely animation callbacks scheduled by React or
+        # the page. A sleeping canvas must still glide on the first manual Cue.
+        page.add_init_script("""(()=>{
+            window.stageFrames=0;
+            const proto=WebGL2RenderingContext.prototype;
+            const clear=proto.clear;
+            proto.clear=function(...args){
+                window.stageFrames++;
+                return clear.apply(this,args);
+            };
+        })()""")
     page.on('pageerror',lambda e:messages.append(str(e)[:240]))
     page.on('console',lambda m:messages.append(m.text[:240]) if m.type=='error' else None)
     page.on('dialog',lambda d:d.accept())
@@ -66,7 +79,20 @@ def test(browser,profile):
         shot('top')
         tap(button('選取 主唱'))
         expect(page.get_by_label('物件名稱',exact=True)).to_have_value('主唱')
-        press('Cue');tap(page.get_by_role('button',name='副歌',exact=False))
+        press('Cue')
+        if profile_frames:
+            page.wait_for_timeout(650)
+            sleeping=page.evaluate('stageFrames')
+            page.wait_for_timeout(1250)
+            assert sleeping>0 and page.evaluate('stageFrames')==sleeping
+        tap(page.get_by_role('button',name='副歌',exact=False))
+        if profile_frames:
+            page.wait_for_timeout(2400)
+            still=page.evaluate('stageFrames')
+            page.wait_for_timeout(1250)
+            assert still-sleeping>2 and page.evaluate('stageFrames')==still
+            print(profile,'PASS glide after idle and no idle repaints',still-sleeping,'Cue frames',flush=True)
+        else:page.wait_for_timeout(850)
         shot('cue')
         data=scene()
         assert get(data,'主唱')['instances'][0]['pos']==[-1.78,0,2.73]

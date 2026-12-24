@@ -60,3 +60,5 @@ python scripts/check-plot-editor.py 3225 ../plot-editor desktop phone
 python scripts/check-plot-browser.py 3222 ../plot-browser desktop phone tablet landscape narrow short small
 python scripts/check-venue-transfer.py 3222 ../plot-transfer.json v2/plot
 ```
+
+設定 `STAGE_PLOT_PROFILE=1` 再跑瀏覽器測試，可額外檢查閒置時不重畫、第一次手動叫 Cue 有連續畫面，以及走位完成後能回到靜止。
