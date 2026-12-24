@@ -666,7 +666,7 @@ export function createPerfectMaterial(materialId: MaterialId): THREE.MeshPhysica
     const def = MATERIAL_LIBRARY[materialId];
 
     // 基礎 Physical 材質參數
-    const params: any = {
+    const params: THREE.MeshPhysicalMaterialParameters = {
         color: new THREE.Color(def.color),
         roughness: def.roughness,
         metalness: def.metalness,
@@ -818,6 +818,10 @@ export function createPerfectMaterial(materialId: MaterialId): THREE.MeshPhysica
         // ── 特殊效果 ──
         case 'translucentRefractive': {
             // 透明玻璃 - 真正的折射效果
+            // Three draws the back of a double-sided transmissive volume into
+            // its own sampler. WebKit rejects that feedback loop. Use the outer
+            // surface and physical thickness for refraction instead.
+            params.side = THREE.FrontSide;
             params.transmission = 0.95;
             params.thickness = 0.5;
             params.ior = 1.5;
@@ -843,6 +847,7 @@ export function createPerfectMaterial(materialId: MaterialId): THREE.MeshPhysica
         case 'neonGlow': {
             // 霓虹光管 - 強烈發光 + 透明玻璃管
             params.emissiveIntensity = 3.0;
+            params.side = THREE.FrontSide;
             params.transmission = 0.3;
             params.thickness = 0.2;
             params.ior = 1.4;

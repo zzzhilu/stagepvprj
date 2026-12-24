@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { NullNode, RigControl, Instance } from '@/store/useStore';
+import type { NullNode, RigControl, Instance, StageCue, StageObject } from '@/store/useStore';
 
 /**
  * 機關滑桿步進(單一事實來源)。
@@ -10,10 +10,18 @@ export function getRigStep(type: 'rotation' | 'translation' | 'visibility'): num
     return type === 'translation' ? 0.05 : 1; // visibility/rotation: 1
 }
 
-/** 把值對齊到該型別的步進(位移 0.05 / 旋轉 1),修正舊機關殘留的非整數值 */
-export function quantizeRigValue(type: 'rotation' | 'translation' | 'visibility', value: number): number {
-    const step = getRigStep(type);
-    return Math.round(value / step) * step;
+/** Accept a complete signed decimal (including IME full-width input), never a numeric prefix. */
+export function parseRigNumber(text: string) {
+    const s = text.trim().normalize('NFKC').replace('−','-').replace(',', '.');
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s)) return undefined;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : undefined;
+}
+
+export function rigSliderStep(rig: RigControl) {
+    const step = getRigStep(rig.type);
+    const ticks = Math.abs(rig.max - rig.min) / step;
+    return ticks < 1 || Math.abs(Math.round(ticks) - ticks) > 1e-6 ? 'any' : step;
 }
 
 export const AXIS_INDEX: Record<'x' | 'y' | 'z', 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
@@ -49,7 +57,7 @@ export function nullWorldMatrix(nullId: string | null | undefined, nulls: NullNo
     const visited = new Set<string>();
     let currentId: string | null | undefined = nullId;
     while (currentId) {
-        if (visited.has(currentId)) break; // 循環防護
+        if (visited.has(currentId)) return result; // 循環防護
         visited.add(currentId);
         const node = nulls.find(n => n.id === currentId);
         if (!node) break;
@@ -96,83 +104,103 @@ export function reparentTransform(
     };
 }
 
-/**
- * 計算節點(Null 或 object instance)身上所有機關的偏移總和。
- * 回傳值:pos 為 scene units;rot 已轉為弧度。
- */
-export function rigDelta(
-    rigs: RigControl[],
-    rigValues: Record<string, number>,
-    targetType: 'null' | 'object',
-    targetId: string,
-    instanceIndex?: number
-): { pos: Vec3; rot: Vec3 } {
-    const dPos: Vec3 = [0, 0, 0];
-    const dRotDeg: Vec3 = [0, 0, 0];
-
-    for (const rig of rigs) {
-        if (rig.targetType !== targetType || rig.targetId !== targetId) continue;
-        if (targetType === 'object' && (rig.instanceIndex ?? 0) !== (instanceIndex ?? 0)) continue;
-        if (rig.type === 'visibility') continue; // 可見性不參與 transform,由 rigVisibility 處理
-
-        const raw = rigValues[rig.id] ?? rig.defaultValue;
-        // NaN 防護:任一數值非有限數即跳過此機關,避免 NaN 污染矩陣導致模型永久隱形
-        if (!Number.isFinite(raw) || !Number.isFinite(rig.min) || !Number.isFinite(rig.max)) continue;
-        // 保險夾限:即使外部塞入超界值也不超出行程
-        const v = Math.min(Math.max(raw, Math.min(rig.min, rig.max)), Math.max(rig.min, rig.max));
-        const a = AXIS_INDEX[rig.axis];
-        if (rig.type === 'translation') dPos[a] += v;
-        else dRotDeg[a] += v;
-    }
-
-    return {
-        pos: dPos,
-        rot: [
-            THREE.MathUtils.degToRad(dRotDeg[0]),
-            THREE.MathUtils.degToRad(dRotDeg[1]),
-            THREE.MathUtils.degToRad(dRotDeg[2]),
-        ],
-    };
+// Resolve the actual travel in one place. A legacy project may contain
+// reversed limits. Read them safely without rewriting the stored definition.
+export function rigValue(rig: RigControl, input: number | undefined): number {
+    const n = Number.isFinite(input) ? input! : Number.isFinite(rig.defaultValue) ? rig.defaultValue : 0;
+    if (rig.type === 'visibility') return n >= 0.5 ? 1 : 0;
+    if (!Number.isFinite(rig.min) || !Number.isFinite(rig.max)) return 0;
+    return Math.min(Math.max(n, Math.min(rig.min, rig.max)), Math.max(rig.min, rig.max));
 }
 
-/**
- * 計算某節點(Null 或 object instance)的可見性。
- * 回傳 null = 無 visibility 機關控制此節點(維持預設顯示);
- * true/false = 由 visibility 機關決定(值 ≥ 0.5 視為顯示)。
- * 多個 visibility 機關時,任一要求隱藏即隱藏(AND 邏輯,較安全)。
- */
-export function rigVisibility(
-    rigs: RigControl[],
-    rigValues: Record<string, number>,
-    targetType: 'null' | 'object',
-    targetId: string,
-    instanceIndex?: number
-): boolean | null {
-    let result: boolean | null = null;
-    for (const rig of rigs) {
-        if (rig.type !== 'visibility') continue;
-        if (rig.targetType !== targetType || rig.targetId !== targetId) continue;
-        if (targetType === 'object' && (rig.instanceIndex ?? 0) !== (instanceIndex ?? 0)) continue;
-        const v = rigValues[rig.id] ?? rig.defaultValue;
-        const visible = v >= 0.5;
-        result = result === null ? visible : (result && visible);
+export function validRigTarget(rig: Pick<RigControl, 'targetType' | 'targetId' | 'instanceIndex'>, nulls: NullNode[], objects: StageObject[]) {
+    if (rig.targetType === 'null') return nulls.some(n => n.id === rig.targetId);
+    const index = rig.instanceIndex ?? 0;
+    return Number.isInteger(index) && index >= 0 && objects.some(o =>
+        o.id === rig.targetId && index < Math.max(1, o.instances.length));
+}
+
+// Targets are immutable between definition edits. A slider move must not scan
+// the entire rig list once per object or allocate a new transform per frame.
+const byTarget = new WeakMap<RigControl[], Map<string, RigControl[]>>();
+const empty: RigControl[] = [];
+function targetKey(type: RigControl['targetType'], id: string, index = 0) {
+    return type === 'null' ? 'n:' + id : 'o:' + index + ':' + id;
+}
+export function controlsFor(rigs: RigControl[], type: RigControl['targetType'], id: string, index = 0) {
+    let map = byTarget.get(rigs);
+    if (!map) {
+        map = new Map();
+        for (const r of rigs) {
+            const key = targetKey(r.targetType, r.targetId, r.instanceIndex);
+            const bucket = map.get(key);
+            if (bucket) bucket.push(r);
+            else map.set(key, [r]);
+        }
+        byTarget.set(rigs, map);
     }
-    return result;
+    return map.get(targetKey(type, id, index)) ?? empty;
+}
+
+export function createRigPose() {
+    return { pos: [0, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3, visible: true };
+}
+export function readRigPose(controls: RigControl[], values: Record<string, number>, out: ReturnType<typeof createRigPose>) {
+    out.pos.fill(0);
+    out.rot.fill(0);
+    out.visible = true;
+    for (const r of controls) {
+        const v = rigValue(r, values[r.id]);
+        const axis = AXIS_INDEX[r.axis];
+        if (r.type === 'visibility') out.visible = out.visible && v === 1;
+        else if (axis !== undefined && r.type === 'translation') out.pos[axis] += v;
+        else if (axis !== undefined && r.type === 'rotation') out.rot[axis] += THREE.MathUtils.degToRad(v);
+    }
+    return out;
+}
+
+export function rigDelta(rigs: RigControl[], values: Record<string, number>, type: RigControl['targetType'], id: string, index = 0) {
+    const { pos, rot } = readRigPose(controlsFor(rigs, type, id, index), values, createRigPose());
+    return { pos, rot };
+}
+
+export function rigVisibility(rigs: RigControl[], values: Record<string, number>, type: RigControl['targetType'], id: string, index = 0): boolean | null {
+    let visible: boolean | null = null;
+    for (const r of controlsFor(rigs, type, id, index)) {
+        if (r.type !== 'visibility') continue;
+        if (!rigValue(r, values[r.id])) return false;
+        visible = true;
+    }
+    return visible;
+}
+
+export function withoutRigValues(ids: Set<string>, current: Record<string, number>, cues: StageCue[]) {
+    if (!ids.size) return { rigValues: current, cues };
+    function omit(values: Record<string, number>) {
+        const next = { ...values };
+        for (const id of ids) delete next[id];
+        return next;
+    }
+    return {
+        rigValues: omit(current),
+        cues: cues.map(c => c.rigValues && Object.keys(c.rigValues).some(id => ids.has(id))
+            ? { ...c, rigValues: omit(c.rigValues) } : c),
+    };
 }
 
 /**
  * 判斷 candidateId 是否為 ancestorId 的後代(或自身)。
  * RigEditor 的 parent 下拉用來排除選項,防止循環。
  */
-export function isSelfOrDescendant(nulls: NullNode[], ancestorId: string, candidateId: string): boolean {
+export function isSelfOrDescendant(nulls: readonly { id: string; parentId?: string | null }[], ancestorId: string, candidateId: string): boolean {
     if (ancestorId === candidateId) return true;
     const visited = new Set<string>();
     let currentId: string | null = candidateId;
     while (currentId) {
-        if (visited.has(currentId)) return false;
+        if (visited.has(currentId)) return true;
         visited.add(currentId);
         const node = nulls.find(n => n.id === currentId);
-        if (!node || node.parentId === null) return false;
+        if (!node?.parentId) return false;
         if (node.parentId === ancestorId) return true;
         currentId = node.parentId;
     }

@@ -1,9 +1,11 @@
 'use client';
 
 import { useStore, StageLight } from '@/store/useStore';
-import { useRef, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle } from 'react';
+import { useRef, useEffect, useMemo, useState } from 'react';
+import { TransformControls } from '@react-three/drei';
+import { lightPosition, followLight } from '@/lib/stage-links';
 import * as THREE from 'three';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 
 // Initialize RectAreaLight uniforms once
@@ -73,7 +75,7 @@ function VolumetricCone({ color, angle, distance, intensity }: {
 
     // Create geometry: tapered cylinder extending along -Y from origin
     const geometry = useMemo(() => {
-        const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, coneLength, 64, 20, true);
+        const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, coneLength, 48, 1, true);
         // Translate so narrow end (light source) is at origin, cone extends -Y
         geo.translate(0, -coneLength / 2, 0);
         return geo;
@@ -81,9 +83,9 @@ function VolumetricCone({ color, angle, distance, intensity }: {
 
     const shaderData = useMemo(() => ({
         uniforms: {
-            lightColor: { value: new THREE.Color(color) },
+            lightColor: { value: new THREE.Color() },
             spotPosition: { value: new THREE.Vector3(0, 0, 0) },
-            attenuation: { value: coneLength * 0.5 },
+            attenuation: { value: 1 },
             anglePower: { value: 3.0 },
         },
         vertexShader: VOL_VERTEX,
@@ -263,120 +265,50 @@ function StripLightHelper({ light, isSelected, onClick }: {
 
 // --- Single light wrapper ---
 
-const StageLightInstance = forwardRef<THREE.Group, { light: StageLight }>(
-    function StageLightInstance({ light }, ref) {
-        const groupRef = useRef<THREE.Group>(null);
-        const mode = useStore((state) => state.mode);
-        const gizmoEnabled = useStore((state) => state.gizmoEnabled);
-        const selectedLightId = useStore((state) => state.selectedLightId);
-        const setSelectedLight = useStore((state) => state.setSelectedLight);
-        const stageObjects = useStore((state) => state.stageObjects);
+type Targets = { models: Map<string, THREE.Group> };
 
-        // Expose group ref for TransformControls
-        useImperativeHandle(ref, () => groupRef.current!, []);
+function StageLightInstance({ light, models }: Targets & { light: StageLight }) {
+    const [target, setTarget] = useState<THREE.Group | null>(null);
+    const [origin] = useState(() => new THREE.Vector3());
+    const admin = useStore(s => s.mode === 'admin' && s.gizmoEnabled);
+    const isSelected = useStore(s => s.selectedLightId === light.id);
+    const mode = useStore(s => s.transformMode === 'rotate' ? 'rotate' : 'translate');
+    const select = () => { if (admin) useStore.getState().setSelectedLight(light.id); };
 
-        const isSelected = selectedLightId === light.id;
+    // Read the rendered pose after the Null and object rigs, including eased
+    // movement and mirrored parents. No frame-by-frame store updates.
+    useFrame(() => {
+        if (!target) return;
+        const parent = light.parentId ? models.get(light.parentId) : undefined;
+        followLight(target, light, parent, origin);
+    }, -1.5);
 
-        const handleClick = () => {
-            if (mode === 'admin' && gizmoEnabled) {
-                setSelectedLight(light.id);
-            }
-        };
-
-        // Resolve parent position for following
-        const parentOffset = useMemo(() => {
-            if (!light.parentId) return null;
-            const parent = stageObjects.find(o => o.id === light.parentId);
-            if (!parent || !parent.instances[0]) return null;
-            return parent.instances[0].pos;
-        }, [light.parentId, stageObjects]);
-
-        const worldPosition: [number, number, number] = useMemo(() => {
-            if (parentOffset) {
-                return [
-                    light.position[0] + parentOffset[0],
-                    light.position[1] + parentOffset[1],
-                    light.position[2] + parentOffset[2],
-                ];
-            }
-            return light.position;
-        }, [light.position, parentOffset]);
-
-        const resolvedLight = { ...light, position: worldPosition };
-
-        if (!light.enabled) return null;
-
-        return (
-            <group ref={groupRef} position={worldPosition} rotation={light.rotation}>
-                {light.type === 'spot' && (
-                    <SpotLightHelper light={resolvedLight} isSelected={isSelected} onClick={handleClick} />
-                )}
-                {light.type === 'point' && (
-                    <PointLightHelper light={resolvedLight} isSelected={isSelected} onClick={handleClick} />
-                )}
-                {light.type === 'rect' && (
-                    <RectAreaLightHelper light={resolvedLight} isSelected={isSelected} onClick={handleClick} />
-                )}
-                {light.type === 'strip' && (
-                    <StripLightHelper light={resolvedLight} isSelected={isSelected} onClick={handleClick} />
-                )}
-            </group>
-        );
+    function commit() {
+        if (!target) return;
+        const r = target.rotation;
+        useStore.getState().updateStageLight(light.id, mode === 'rotate'
+            ? { rotation: [r.x, r.y, r.z] }
+            : { position: lightPosition(target.position.toArray(), origin, -1) });
     }
-);
 
-// --- Main Renderer (exposes lightRefs for TransformControls) ---
-
-export interface StageLightRendererHandle {
-    getLightRef: (id: string) => THREE.Group | null;
+    const props = { light, isSelected, onClick: select };
+    return (
+        <>
+            <group ref={setTarget} position={light.position} rotation={light.rotation}>
+                {light.type === 'spot' && <SpotLightHelper {...props} />}
+                {light.type === 'point' && <PointLightHelper {...props} />}
+                {light.type === 'rect' && <RectAreaLightHelper {...props} />}
+                {light.type === 'strip' && <StripLightHelper {...props} />}
+            </group>
+            {admin && isSelected && target && <TransformControls object={target} mode={mode}
+                translationSnap={0.5} rotationSnap={Math.PI / 36} onObjectChange={commit} />}
+        </>
+    );
 }
 
-export const StageLightRenderer = forwardRef<StageLightRendererHandle>(
-    function StageLightRenderer(_, ref) {
-        const perfectRenderEnabled = useStore((state) => state.perfectRenderEnabled);
-        const stageLights = useStore((state) => state.stageLights);
-        const lightRefsMap = useRef<Map<string, React.RefObject<THREE.Group | null>>>(new Map());
-
-        // Expose method to get light ref by id
-        useImperativeHandle(ref, () => ({
-            getLightRef: (id: string) => lightRefsMap.current.get(id)?.current ?? null,
-        }), []);
-
-        // Sync refs map
-        useEffect(() => {
-            stageLights.forEach(l => {
-                if (!lightRefsMap.current.has(l.id)) {
-                    lightRefsMap.current.set(l.id, { current: null } as React.RefObject<THREE.Group | null>);
-                }
-            });
-            const currentIds = new Set(stageLights.map(l => l.id));
-            const toRemove: string[] = [];
-            lightRefsMap.current.forEach((_, key) => {
-                if (!currentIds.has(key)) toRemove.push(key);
-            });
-            toRemove.forEach(k => lightRefsMap.current.delete(k));
-        }, [stageLights]);
-
-        // Only render in Perfect Render mode
-        if (!perfectRenderEnabled) return null;
-
-        return (
-            <>
-                {stageLights.map(light => {
-                    let lightRef = lightRefsMap.current.get(light.id);
-                    if (!lightRef) {
-                        lightRef = { current: null } as React.RefObject<THREE.Group | null>;
-                        lightRefsMap.current.set(light.id, lightRef);
-                    }
-                    return (
-                        <StageLightInstance
-                            key={light.id}
-                            ref={lightRef}
-                            light={light}
-                        />
-                    );
-                })}
-            </>
-        );
-    }
-);
+export function StageLightRenderer({ models }: Targets) {
+    const perfect = useStore(s => s.perfectRenderEnabled);
+    const lights = useStore(s => s.stageLights);
+    if (!perfect) return null;
+    return lights.map(light => light.enabled ? <StageLightInstance key={light.id} models={models} light={light} /> : null);
+}

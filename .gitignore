@@ -54,3 +54,5 @@ next-env.d.ts
 firebase-debug.log
 
 git-push.bat
+# Local Python browser checks
+scripts/__pycache__/

@@ -1,7 +1,8 @@
 'use client';
 
-import { useRef, useState, useEffect, useCallback } from 'react';
-import { useThree, useFrame } from '@react-three/fiber';
+import { useState, useEffect, useCallback, useSyncExternalStore, useRef } from 'react';
+import { onStageTap } from '@/lib/stage-surface';
+import { useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { useStore } from '@/store/useStore';
@@ -10,6 +11,7 @@ import { useStore } from '@/store/useStore';
 function useProjectIdFromUrl(): string {
     if (typeof window === 'undefined') return 'default';
     const parts = window.location.pathname.split('/');
+    if (parts[1] === 'simulation') return new URLSearchParams(window.location.search).get('p') || 'simulation';
     // URL pattern: /<route>/<projectId>
     return parts[parts.length - 1] || 'default';
 }
@@ -33,31 +35,58 @@ interface MeasurementData {
 }
 
 const STORAGE_KEY_PREFIX = 'stagepv_measurement_';
-const MEASUREMENT_UPDATE_EVENT = 'stagepv-measurement-updated';
+const changes = new Set<() => void>();
+const snapshots = new Map<string, MeasurementData>();
+const empty: MeasurementData = { points: [], lines: [] };
+const demo = () => typeof window !== 'undefined' && window.location.pathname === '/v2/client';
 const POINT_COLOR = '#00ff66'; // bright green
 const LINE_COLOR = '#00ff66'; // bright green
-const LABEL_COLOR = '#ff0000'; // pure red
+const LABEL_COLOR = '#ff6969';
 const POINT_SIZE = 0.08;
 
-// ===== localStorage helpers =====
+// The canvas and panel subscribe to the same immutable snapshot. No polling
+// or storage writes on mount. A single unfinished point stays in the scene.
 function loadMeasurements(projectId: string): MeasurementData {
+    if (demo()) projectId = '/v2/client';
+    const snapshot = snapshots.get(projectId);
+    if (snapshot) return snapshot;
+    if (demo()) return empty;
+    let data = empty;
     try {
-        const key = `${STORAGE_KEY_PREFIX}${projectId || 'default'}`;
-        const raw = localStorage.getItem(key);
-        if (raw) return JSON.parse(raw);
-    } catch (e) {
-        console.warn('Failed to load measurements:', e);
-    }
-    return { points: [], lines: [] };
+        const raw = localStorage.getItem(STORAGE_KEY_PREFIX + projectId);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.lines) && Array.isArray(parsed.points)) data = parsed;
+        }
+    } catch { /* Storage can be unavailable on a private tab. */ }
+    snapshots.set(projectId, data);
+    return data;
 }
 
 function saveMeasurements(projectId: string, data: MeasurementData) {
-    try {
-        const key = `${STORAGE_KEY_PREFIX}${projectId || 'default'}`;
-        localStorage.setItem(key, JSON.stringify(data));
-    } catch (e) {
-        console.warn('Failed to save measurements:', e);
+    if (demo()) projectId = '/v2/client';
+    snapshots.set(projectId, data);
+    if (!demo()) {
+        try {
+            localStorage.setItem(STORAGE_KEY_PREFIX + projectId, JSON.stringify(data));
+        } catch { /* The in-memory drawing remains available. */ }
     }
+    changes.forEach(notify => notify());
+}
+
+function subscribe(notify: () => void) {
+    changes.add(notify);
+    function sync(e: StorageEvent) {
+        if (demo() || !e.key?.startsWith(STORAGE_KEY_PREFIX)) return;
+        snapshots.delete(e.key.slice(STORAGE_KEY_PREFIX.length));
+        notify();
+    }
+    window.addEventListener('storage', sync);
+    return () => { window.removeEventListener('storage', sync); changes.delete(notify); };
+}
+
+function useMeasurements(projectId: string) {
+    return useSyncExternalStore(subscribe, () => loadMeasurements(projectId), () => empty);
 }
 
 // ===== Inline sub-components =====
@@ -82,16 +111,7 @@ function MeasureLine({
     p2: [number, number, number];
     distance: number;
 }) {
-    const lineRef = useRef<THREE.Line>(null);
-
-    useEffect(() => {
-        if (lineRef.current) {
-            const geo = lineRef.current.geometry as THREE.BufferGeometry;
-            const positions = new Float32Array([...p1, ...p2]);
-            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-            geo.computeBoundingSphere();
-        }
-    }, [p1, p2]);
+    const positions = new Float32Array([...p1,...p2]);
 
     // Midpoint for label
     const mid: [number, number, number] = [
@@ -102,10 +122,12 @@ function MeasureLine({
 
     return (
         <group>
-            <line ref={lineRef as any}>
-                <bufferGeometry />
+            <lineSegments>
+                <bufferGeometry>
+                    <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+                </bufferGeometry>
                 <lineBasicMaterial color={LINE_COLOR} depthTest={false} linewidth={2} />
-            </line>
+            </lineSegments>
 
             {/* Distance label */}
             <Html position={mid} center zIndexRange={[100, 0]} style={{ pointerEvents: 'none' }}>
@@ -135,170 +157,56 @@ function MeasureLine({
 export function MeasurementScene({ projectId: propProjectId }: { projectId?: string }) {
     const urlProjectId = useProjectIdFromUrl();
     const projectId = propProjectId || urlProjectId;
-    const measureMode = useStore((s) => s.measureMode);
+    return <MeasureLayer projectId={projectId} key={projectId} />;
+}
+
+function MeasureLayer({ projectId }: { projectId: string }) {
     const { scene, camera, gl } = useThree();
-    const raycasterRef = useRef(new THREE.Raycaster());
-    const mouseRef = useRef(new THREE.Vector2());
-
-    const [data, setData] = useState<MeasurementData>(() =>
-        loadMeasurements(projectId || 'default')
-    );
-
-    // Pending point (waiting for second click to form a line)
-    const [pendingPoint, setPendingPoint] = useState<MeasurementPoint | null>(null);
-
-    // Keep data in sync with localStorage
-    useEffect(() => {
-        saveMeasurements(projectId || 'default', data);
-    }, [data, projectId]);
-
-    // Reload measurements when projectId changes
-    useEffect(() => {
-        setData(loadMeasurements(projectId || 'default'));
-        setPendingPoint(null);
-    }, [projectId]);
-
-    // Listen for external updates (from MeasurementPanel delete/clear)
-    useEffect(() => {
-        const handleExternalUpdate = () => {
-            setData(loadMeasurements(projectId || 'default'));
-        };
-        window.addEventListener(MEASUREMENT_UPDATE_EVENT, handleExternalUpdate);
-        return () => window.removeEventListener(MEASUREMENT_UPDATE_EVENT, handleExternalUpdate);
-    }, [projectId]);
-
-    // Clear pending when exiting measure mode
-    useEffect(() => {
-        if (!measureMode) {
-            setPendingPoint(null);
-        }
-    }, [measureMode]);
-
-    // Click handler — raycast against all meshes in scene
-    const handleMeasurePlace = useCallback(
-        (e: MouseEvent) => {
-            if (!measureMode) return;
-
-            const rect = gl.domElement.getBoundingClientRect();
-            mouseRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-            mouseRef.current.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-            raycasterRef.current.setFromCamera(mouseRef.current, camera);
-
-            // Collect all meshes from the scene that are actual stage objects
-            // (skip measurement points, UI, helpers, etc.)
-            const meshes: THREE.Object3D[] = [];
-            scene.traverse((child) => {
-                if (
-                    child instanceof THREE.Mesh &&
-                    child.visible &&
-                    !child.userData.__measurement__
-                ) {
-                    meshes.push(child);
-                }
-            });
-
-            const intersects = raycasterRef.current.intersectObjects(meshes, false);
-            if (intersects.length === 0) return;
-
-            const hit = intersects[0];
-            const pos: [number, number, number] = [
-                hit.point.x,
-                hit.point.y,
-                hit.point.z,
-            ];
-
-            const newPoint: MeasurementPoint = {
-                id: `mp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                position: pos,
-            };
-
-            if (pendingPoint) {
-                // Second click — form a line
-                const dist = Math.sqrt(
-                    (pos[0] - pendingPoint.position[0]) ** 2 +
-                    (pos[1] - pendingPoint.position[1]) ** 2 +
-                    (pos[2] - pendingPoint.position[2]) ** 2
-                );
-
-                const newLine: MeasurementLine = {
-                    id: `ml_${Date.now()}`,
-                    p1: pendingPoint,
-                    p2: newPoint,
-                    distance: dist,
-                };
-
-                setData((prev) => ({
-                    points: [...prev.points, newPoint],
-                    lines: [...prev.lines, newLine],
-                }));
-                setPendingPoint(null);
-            } else {
-                // First click — set pending
-                setData((prev) => ({
-                    ...prev,
-                    points: [...prev.points, newPoint],
-                }));
-                setPendingPoint(newPoint);
-            }
-        },
-        [measureMode, camera, scene, gl, pendingPoint]
-    );
-
-    // Register mousedown/mouseup to distinguish click vs drag
-    // Only place a measurement point on a true click (< 5px movement)
-    const downPosRef = useRef<{ x: number; y: number } | null>(null);
-    const DRAG_THRESHOLD = 5; // pixels
-
+    const data = useMeasurements(projectId);
+    const measureMode = useStore(s => s.measureMode);
+    const first = useRef<{ point: MeasurementPoint; snapshot: MeasurementData } | null>(null);
+    const [pending, setPending] = useState<typeof first.current>(null);
     useEffect(() => {
         if (!measureMode) return;
-
         const canvas = gl.domElement;
-
-        const onMouseDown = (e: MouseEvent) => {
-            if (e.button !== 0) return; // left button only
-            downPosRef.current = { x: e.clientX, y: e.clientY };
-        };
-
-        const onMouseUp = (e: MouseEvent) => {
-            if (e.button !== 0 || !downPosRef.current) return;
-            const dx = e.clientX - downPosRef.current.x;
-            const dy = e.clientY - downPosRef.current.y;
-            const dist = Math.sqrt(dx * dx + dy * dy);
-            downPosRef.current = null;
-
-            // Only treat as a click if the mouse barely moved
-            if (dist < DRAG_THRESHOLD) {
-                handleMeasurePlace(e);
-            }
-        };
-
-        canvas.addEventListener('mousedown', onMouseDown);
-        canvas.addEventListener('mouseup', onMouseUp);
-        return () => {
-            canvas.removeEventListener('mousedown', onMouseDown);
-            canvas.removeEventListener('mouseup', onMouseUp);
-        };
-    }, [measureMode, handleMeasurePlace, gl]);
-
-    // Cursor style when measure mode is active
-    useEffect(() => {
-        if (measureMode) {
-            gl.domElement.style.cursor = 'crosshair';
-        } else {
-            gl.domElement.style.cursor = '';
-        }
-        return () => {
-            gl.domElement.style.cursor = '';
-        };
+        const cursor = canvas.style.cursor;
+        canvas.style.setProperty('cursor', 'crosshair');
+        return () => canvas.style.setProperty('cursor', cursor);
     }, [measureMode, gl]);
+    useEffect(() => {
+        function place(value: typeof first.current) {
+            first.current = value;
+            setPending(value);
+        }
+        const off = useStore.subscribe((s,prev) => {
+            if (!s.measureMode && prev.measureMode) place(null);
+        });
+        const stop = onStageTap(gl.domElement, scene, camera, () => useStore.getState().measureMode, hit => {
+            const data = loadMeasurements(projectId);
+            const start = first.current?.snapshot === data ? first.current.point : null;
+            const point: MeasurementPoint = {
+                id: 'mp_' + Date.now() + '_' + Math.random().toString(36).slice(2,6),
+                position: hit.toArray(),
+            };
+            if (!start) return place({ point, snapshot: data });
+            const distance = hit.distanceTo(new THREE.Vector3(...start.position));
+            if (distance < 1e-5) return;
+            const line = { id: 'ml_' + point.id, p1: start, p2: point, distance };
+            saveMeasurements(projectId, {
+                points: [...data.points, start, point],
+                lines: [...data.lines, line],
+            });
+            place(null);
+        });
+        return () => { stop(); off(); };
+    }, [gl, scene, camera, projectId]);
 
-    // Only render when measureMode is active
     if (!measureMode) return null;
 
     // Render measurement points and lines
     return (
         <group>
+            {pending?.snapshot === data && <MeasurePoint position={pending.point.position} />}
             {/* Committed points */}
             {data.points.map((p) => (
                 <MeasurePoint key={p.id} position={p.position} />
@@ -324,23 +232,7 @@ export function MeasurementPanel({ projectId: propProjectId }: { projectId?: str
     const measureMode = useStore((s) => s.measureMode);
     const setMeasureMode = useStore((s) => s.setMeasureMode);
 
-    const [data, setData] = useState<MeasurementData>(() =>
-        loadMeasurements(projectId || 'default')
-    );
-
-    // Sync with localStorage periodically when measure mode is active
-    useEffect(() => {
-        if (!measureMode) return;
-        const interval = setInterval(() => {
-            setData(loadMeasurements(projectId || 'default'));
-        }, 500);
-        return () => clearInterval(interval);
-    }, [measureMode, projectId]);
-
-    // Also refresh on mount
-    useEffect(() => {
-        setData(loadMeasurements(projectId || 'default'));
-    }, [projectId]);
+    const data = useMeasurements(projectId);
 
     const removeLine = useCallback(
         (lineId: string) => {
@@ -361,9 +253,6 @@ export function MeasurementPanel({ projectId: propProjectId }: { projectId?: str
 
             const newData = { points: newPoints, lines: newLines };
             saveMeasurements(projectId || 'default', newData);
-            setData(newData);
-            // Notify the 3D scene to refresh
-            window.dispatchEvent(new Event(MEASUREMENT_UPDATE_EVENT));
         },
         [projectId]
     );
@@ -371,9 +260,6 @@ export function MeasurementPanel({ projectId: propProjectId }: { projectId?: str
     const clearAll = useCallback(() => {
         const newData: MeasurementData = { points: [], lines: [] };
         saveMeasurements(projectId || 'default', newData);
-        setData(newData);
-        // Notify the 3D scene to refresh
-        window.dispatchEvent(new Event(MEASUREMENT_UPDATE_EVENT));
     }, [projectId]);
 
     if (!measureMode) return null;
@@ -381,8 +267,7 @@ export function MeasurementPanel({ projectId: propProjectId }: { projectId?: str
     return (
         <div
             data-ui-element
-            className="fixed left-[72px] top-1/2 -translate-y-1/2 z-[70] flex flex-col items-stretch bg-gray-900/90 backdrop-blur-xl rounded-2xl px-3 py-3 border border-emerald-400/30 shadow-2xl"
-            style={{ minWidth: '180px', maxHeight: '60vh' }}
+            className="stage-measurements fixed left-[72px] top-1/2 -translate-y-1/2 z-[70] flex flex-col items-stretch bg-gray-900/90 backdrop-blur-xl rounded-2xl px-3 py-3 border border-emerald-400/30 shadow-2xl"
         >
             {/* Header */}
             <div className="flex items-center justify-between mb-2 px-1">
@@ -401,7 +286,7 @@ export function MeasurementPanel({ projectId: propProjectId }: { projectId?: str
             </div>
 
             {/* Instruction */}
-            <div className="text-white/40 text-[10px] px-1 mb-2 leading-relaxed">
+            <div className="stage-measure-help text-white/65 text-[10px] px-1 mb-2 leading-relaxed">
                 點擊模型表面放置測量點
                 <br />
                 兩個點自動連線並顯示距離
@@ -410,7 +295,7 @@ export function MeasurementPanel({ projectId: propProjectId }: { projectId?: str
             {/* Measurement list */}
             <div className="flex-1 overflow-y-auto space-y-1.5 px-0.5" style={{ maxHeight: '40vh' }}>
                 {data.lines.length === 0 ? (
-                    <div className="text-white/20 text-xs text-center py-4">
+                    <div className="text-white/55 text-xs text-center py-4">
                         尚無測量紀錄
                     </div>
                 ) : (
@@ -432,7 +317,7 @@ export function MeasurementPanel({ projectId: propProjectId }: { projectId?: str
                             </div>
                             <button
                                 onClick={() => removeLine(line.id)}
-                                className="w-5 h-5 rounded flex items-center justify-center text-white/30 hover:text-red-400 hover:bg-red-500/10 transition-all opacity-0 group-hover:opacity-100"
+                                className="w-5 h-5 rounded flex items-center justify-center text-white/30 hover:text-red-400 hover:bg-red-500/10 transition-all opacity-70 group-hover:opacity-100 focus:opacity-100"
                                 title="刪除此測量"
                             >
                                 <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>

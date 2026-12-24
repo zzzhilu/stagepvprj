@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { ProjectService } from '@/lib/project-service';
+import { stageSessionId } from '@/lib/stage-project';
 import { syncGDriveFolder, parseDriveFolderUrl, GDRIVE_SERVICE_ACCOUNT } from '@/lib/gdrive-sync';
 
 /**
@@ -35,18 +36,23 @@ export function ClientGDrivePanel({ projectId }: { projectId: string }) {
         if (!folderId) return;
         setStatus('syncing'); setMessage('');
         try {
-            const count = await syncGDriveFolder(projectId, folderId);
+            const result = await syncGDriveFolder(projectId, folderId, { manual: true });
+            if (!result || result.session !== stageSessionId()) {
+                setStatus('idle');
+                return;
+            }
+            const count = result.videos.length;
             // 部分更新儲存(僅 gdriveVideos + gdriveFolders,不覆蓋專案其他資料)
             const st = useStore.getState();
             await ProjectService.updateProject(projectId, {
-                gdriveVideos: st.gdriveVideos,
+                gdriveVideos: result.all,
                 gdriveFolders: st.gdriveFolders,
-            } as any);
+            });
             setStatus('done');
             setMessage(`同步完成!共 ${count} 個影片,已儲存。`);
-        } catch (e: any) {
+        } catch (e) {
             setStatus('error');
-            setMessage(e?.message || '同步失敗,請確認資料夾已分享給下方服務帳號');
+            setMessage(e instanceof Error ? e.message : '同步失敗，請確認資料夾已分享給上方服務帳號');
         }
     };
 
@@ -56,7 +62,7 @@ export function ClientGDrivePanel({ projectId }: { projectId: string }) {
             <button
                 onClick={() => setOpen(true)}
                 data-ui-element
-                className="fixed top-16 right-4 z-[95] pointer-events-auto flex items-center gap-1.5 bg-cyan-600/90 hover:bg-cyan-500 text-white text-xs font-medium px-3 py-1.5 rounded-full backdrop-blur-md shadow-lg"
+                className="stage-drive-link fixed top-16 right-4 z-[95] pointer-events-auto flex items-center gap-1.5 bg-cyan-600/90 hover:bg-cyan-500 text-white text-xs font-medium px-3 py-1.5 rounded-full backdrop-blur-md shadow-lg"
                 title="連結我的雲端資料夾"
             >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>
@@ -65,10 +71,10 @@ export function ClientGDrivePanel({ projectId }: { projectId: string }) {
 
             {!open ? null : (
             <div className="fixed inset-0 z-[9998] bg-black/50 flex items-center justify-center p-4 pointer-events-auto" data-ui-element onClick={() => setOpen(false)}>
-            <div className="bg-gray-900/95 backdrop-blur-md border border-white/10 rounded-xl p-4 w-80 shadow-xl space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div role="dialog" aria-label="連結我的雲端資料夾" className="bg-gray-900/95 max-h-[90dvh] overflow-y-auto overscroll-contain max-w-full backdrop-blur-md border border-white/10 rounded-xl p-4 w-80 shadow-xl space-y-3" onClick={(e) => e.stopPropagation()}>
                 <div className="text-xs font-bold text-white flex items-center justify-between">
                     <span>📁 連結我的雲端資料夾</span>
-                    <button onClick={() => setOpen(false)} className="text-gray-400 hover:text-white text-sm">✕</button>
+                    <button aria-label="關閉連結雲端" onClick={() => setOpen(false)} className="text-gray-400 hover:text-white text-sm">✕</button>
                 </div>
 
                 {/* 提醒:加入服務帳號為檢視者 */}

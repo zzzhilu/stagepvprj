@@ -1,7 +1,8 @@
 
+import type { Timestamp, WithFieldValue } from 'firebase/firestore';
 import { db } from './firebase';
-import { collection, addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, query, orderBy, getDocs, serverTimestamp } from 'firebase/firestore';
-import type { StageObject, CameraView, ContentTexture, R2Video, SpotLightConfig, NullNode, RigControl } from '@/store/useStore';
+import { collection, addDoc, doc, getDoc, updateDoc, deleteDoc, query, orderBy, getDocs, serverTimestamp } from 'firebase/firestore';
+import type { StageObject, CameraView, ContentTexture, R2Video, SpotLightConfig, StageLight, NullNode, RigControl, StageCue, VideoFolder, GDriveVideo, LedLayout } from '@/store/useStore';
 
 export interface ProjectState {
     name: string;
@@ -11,11 +12,11 @@ export interface ProjectState {
     activeViewId: string | null;
     activeContentId: string | null;
     defaultContentId?: string | null; // 分享頁預設內容(鎖定);舊專案無此欄位
-    cues?: any[]; // Store cues
+    cues?: StageCue[]; // Store cues
     r2Videos?: R2Video[]; // R2 videos for Image Progress
-    videoFolders?: any[];
-    gdriveVideos?: any[]; // GDrive videos
-    ledLayouts?: any[]; // LED 排列
+    videoFolders?: VideoFolder[];
+    gdriveVideos?: GDriveVideo[]; // GDrive videos
+    ledLayouts?: LedLayout[]; // LED 排列
     screenCropRatio?: number;
     clientEditPasswordHash?: string | null;
     liteModeKeepIds?: string[]; // 精簡模式保留模型 // 客戶編輯密碼雜湊 // 螢幕擷取裁切比例
@@ -25,6 +26,8 @@ export interface ProjectState {
     // Lighting & Post-processing settings (synced to client)
     ambientIntensity?: number;
     directionalIntensity?: number;
+    mainLightAzimuth?: number;
+    mainLightElevation?: number;
     bloomIntensity?: number;
     bloomThreshold?: number;
     // Perfect Render settings (synced to client)
@@ -34,6 +37,7 @@ export interface ProjectState {
     contactShadow?: boolean;
     toneMapping?: boolean;
     spotLights?: SpotLightConfig[];
+    stageLights?: StageLight[];
     perfectLightScale?: number;
     liteModeDefault?: boolean;
     ledSpillIntensity?: number;
@@ -42,15 +46,15 @@ export interface ProjectState {
     reflectionMetalness?: number;
     nulls?: NullNode[];        // 機關系統:Null 空物件(舊專案無此欄位)
     rigs?: RigControl[];       // 機關系統:機關定義(舊專案無此欄位)
-    createdAt?: any;
-    updatedAt?: any;
+    createdAt?: Timestamp;
+    updatedAt?: Timestamp;
 }
 
 export interface ProjectSummary {
     id: string;
     name: string;
-    createdAt: any;
-    updatedAt: any;
+    createdAt: Timestamp;
+    updatedAt: Timestamp;
 }
 
 /**
@@ -70,7 +74,7 @@ export const ProjectService = {
     async createProject(name: string): Promise<string> {
         try {
             const projectsRef = collection(db, 'projects');
-            const initialState: ProjectState = {
+            const initialState: WithFieldValue<ProjectState> = {
                 name,
                 stageObjects: [],
                 views: [],

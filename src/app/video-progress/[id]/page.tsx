@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import AdminControls from '@/components/admin/AdminControls';
 import ClientControls from '@/components/client/ClientControls';
 import { VideoControls } from '@/components/client/VideoControls';
@@ -13,8 +13,8 @@ import { DrawingOverlay } from '@/components/client/DrawingOverlay';
 import { ClientEditGate } from '@/components/client/ClientEditGate';
 import { LayoutAutoSwitcher } from '@/components/client/LayoutAutoSwitcher';
 import { InAppBrowserNotice } from '@/components/client/InAppBrowserNotice';
-import { ProjectService } from '@/lib/project-service';
-import { useStore, getProjectStateDefaults } from '@/store/useStore';
+import { useEditorProject } from '@/hooks/useEditorProject';
+import { RigPanel } from '@/components/client/RigPanel';
 
 const AUTH_KEY = 'stagepv_admin_auth';
 
@@ -103,238 +103,17 @@ function PasswordGate({ onSuccess }: { onSuccess: () => void }) {
 
 export default function VideoProgressEditorPage() {
     const params = useParams();
-    const router = useRouter();
     const projectId = params.id as string;
+    const project = useEditorProject(projectId, 'review', AUTH_KEY);
 
-    const [isAuthenticated, setIsAuthenticated] = useState(false);
-    const [isChecking, setIsChecking] = useState(true);
-    const [isLoading, setIsLoading] = useState(true);
-    const [currentProjectName, setCurrentProjectName] = useState('');
-
-    // Get store methods
-    const setStageObjects = useStore(state => state.setStageObjects);
-    const setViews = useStore(state => state.setViews);
-    const setContentTextures = useStore(state => state.setContentTextures);
-    const setActiveView = useStore(state => state.setActiveView);
-    const setActiveContent = useStore(state => state.setActiveContent);
-    const setCues = useStore(state => state.setCues);
-    const setR2Videos = useStore(state => state.setR2Videos);
-    const setVideoFolders = useStore(state => state.setVideoFolders);
-    const setGDriveVideos = useStore(state => state.setGDriveVideos);
-    const ledLayouts = useStore(state => state.ledLayouts);
-    const activeLedLayoutId = useStore(state => state.activeLedLayoutId);
-    const setAllGDriveFolders = useStore(state => state.setAllGDriveFolders);
-    const setFloorPlanTexture = useStore(state => state.setFloorPlanTexture);
-    const setMode = useStore(state => state.setMode);
-    // Lighting settings sync
-    const setAmbientIntensity = useStore(state => state.setAmbientIntensity);
-    const setDirectionalIntensity = useStore(state => state.setDirectionalIntensity);
-    const setBloomIntensity = useStore(state => state.setBloomIntensity);
-    const setBloomThreshold = useStore(state => state.setBloomThreshold);
-    // Perfect Render settings sync
-    const setPerfectRenderEnabled = useStore(state => state.setPerfectRenderEnabled);
-    const setEnvPreset = useStore(state => state.setEnvPreset);
-    const setEnvIntensity = useStore(state => state.setEnvIntensity);
-    const setContactShadow = useStore(state => state.setContactShadow);
-    const setToneMapping = useStore(state => state.setToneMapping);
-    const setReflectionMirror = useStore(state => state.setReflectionMirror);
-    const setReflectionBlur = useStore(state => state.setReflectionBlur);
-    const setReflectionMetalness = useStore(state => state.setReflectionMetalness);
-
-    // Current state for auto-save
-    const stageObjects = useStore(state => state.stageObjects);
-    const views = useStore(state => state.views);
-    const contentTextures = useStore(state => state.contentTextures);
-    const activeViewId = useStore(state => state.activeViewId);
-    const activeContentId = useStore(state => state.activeContentId);
-    const cues = useStore(state => state.cues);
-    const r2Videos = useStore(state => state.r2Videos);
-    const videoFolders = useStore(state => state.videoFolders);
-    const gdriveVideos = useStore(state => state.gdriveVideos);
-    const gdriveFolders = useStore(state => state.gdriveFolders);
-    const floorPlanTextureUrl = useStore(state => state.floorPlanTextureUrl);
-    const ambientIntensity = useStore(state => state.ambientIntensity);
-    const directionalIntensity = useStore(state => state.directionalIntensity);
-    const bloomIntensity = useStore(state => state.bloomIntensity);
-    const bloomThreshold = useStore(state => state.bloomThreshold);
-    // Perfect Render state for auto-save
-    const perfectRenderEnabled = useStore(state => state.perfectRenderEnabled);
-    const envPreset = useStore(state => state.envPreset);
-    const envIntensity = useStore(state => state.envIntensity);
-    const contactShadow = useStore(state => state.contactShadow);
-    const toneMapping = useStore(state => state.toneMapping);
-    const spotLights = useStore(state => state.spotLights);
-    const reflectionMirror = useStore(state => state.reflectionMirror);
-    const reflectionBlur = useStore(state => state.reflectionBlur);
-    const reflectionMetalness = useStore(state => state.reflectionMetalness);
-
-    useEffect(() => {
-        // Check sessionStorage for auth
-        const token = sessionStorage.getItem(AUTH_KEY);
-        const authed = !!token && token.length === 32; // server 簽發的 token(非明文 'true')
-        setIsAuthenticated(authed);
-        setIsChecking(false);
-
-        if (authed) {
-            loadProjectData();
-        }
-    }, [projectId]);
-
-    const loadProjectData = async () => {
-        try {
-            setIsLoading(true);
-            const data = await ProjectService.loadProject(projectId);
-
-            if (data) {
-                // Load project state into store (always reset to ensure isolation)
-                if (data.name) setCurrentProjectName(data.name);
-                // 先重設專案層級欄位,缺少的欄位不沿用上一個專案(避免 auto-save 寫入污染)
-                // This view previews the editor's lighting without editing or saving these two controls.
-                useStore.setState({
-                    ...getProjectStateDefaults(),
-                    ...(data.ledSpillIntensity !== undefined ? { ledSpillIntensity: data.ledSpillIntensity } : {}),
-                    ...(data.perfectLightScale !== undefined ? { perfectLightScale: data.perfectLightScale } : {}),
-                });
-                setMode('admin'); // Explicitly set to admin mode for the editor
-                setStageObjects(data.stageObjects || []);
-                setViews(data.views || []);
-                setContentTextures(data.contentTextures || []);
-                setActiveView(data.activeViewId || null);
-                setActiveContent(data.activeContentId || null);
-                if (data.cues) setCues(data.cues);
-                if (data.r2Videos) setR2Videos(data.r2Videos);
-                if (data.videoFolders) setVideoFolders(data.videoFolders);
-                if (data.gdriveVideos) setGDriveVideos(data.gdriveVideos);
-                if (data.clientEditPasswordHash !== undefined) useStore.setState({ clientEditPasswordHash: data.clientEditPasswordHash });
-                if (data.ledLayouts) useStore.setState({ ledLayouts: data.ledLayouts, activeLedLayoutId: data.activeLedLayoutId ?? null });
-                if (data.gdriveFolders) setAllGDriveFolders(data.gdriveFolders);
-                if (data.floorPlanTextureUrl !== undefined) setFloorPlanTexture(data.floorPlanTextureUrl);
-                // Restore lighting settings from project
-                if (data.ambientIntensity !== undefined) setAmbientIntensity(data.ambientIntensity);
-                if (data.directionalIntensity !== undefined) setDirectionalIntensity(data.directionalIntensity);
-                if (data.bloomIntensity !== undefined) setBloomIntensity(data.bloomIntensity);
-                if (data.bloomThreshold !== undefined) setBloomThreshold(data.bloomThreshold);
-                // Restore perfect render settings
-                if (data.perfectRenderEnabled !== undefined) setPerfectRenderEnabled(data.perfectRenderEnabled);
-                if (data.envPreset !== undefined) setEnvPreset(data.envPreset);
-                if (data.envIntensity !== undefined) setEnvIntensity(data.envIntensity);
-                if (data.contactShadow !== undefined) setContactShadow(data.contactShadow);
-                if (data.toneMapping !== undefined) setToneMapping(data.toneMapping);
-                if (data.spotLights !== undefined) useStore.setState({ spotLights: data.spotLights });
-                if (data.reflectionMirror !== undefined) setReflectionMirror(data.reflectionMirror);
-                if (data.reflectionBlur !== undefined) setReflectionBlur(data.reflectionBlur);
-                if (data.reflectionMetalness !== undefined) setReflectionMetalness(data.reflectionMetalness);
-            }
-        } catch (error) {
-            console.error('Failed to load project:', error);
-            alert('載入專案失敗');
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    // Manual save function for R2VideoManager
-    const handleSaveProject = useCallback(async () => {
-        try {
-            await ProjectService.updateProject(projectId, {
-                stageObjects,
-                views,
-                contentTextures,
-                activeViewId,
-                activeContentId,
-                cues,
-                r2Videos,
-                videoFolders,
-                gdriveVideos,
-                ledLayouts,
-                activeLedLayoutId,
-                gdriveFolders,
-                floorPlanTextureUrl,
-                // Lighting settings
-                ambientIntensity,
-                directionalIntensity,
-                bloomIntensity,
-                bloomThreshold,
-                // Perfect Render settings
-                perfectRenderEnabled,
-                envPreset,
-                envIntensity,
-                contactShadow,
-                toneMapping,
-                spotLights,
-                reflectionMirror,
-                reflectionBlur,
-                reflectionMetalness,
-            });
-        } catch (error) {
-            console.error('Save failed:', error);
-        }
-    }, [projectId, stageObjects, views, contentTextures, activeViewId, activeContentId, cues, r2Videos, videoFolders, gdriveVideos, ledLayouts, activeLedLayoutId, gdriveFolders, floorPlanTextureUrl, ambientIntensity, directionalIntensity, bloomIntensity, bloomThreshold, perfectRenderEnabled, envPreset, envIntensity, contactShadow, toneMapping, spotLights, reflectionMirror, reflectionBlur, reflectionMetalness]);
-
-    // Auto-save effect (debounced)
-    useEffect(() => {
-        if (!isAuthenticated || isLoading) return;
-
-        const timeoutId = setTimeout(async () => {
-            try {
-                await ProjectService.updateProject(projectId, {
-                    stageObjects,
-                    views,
-                    contentTextures,
-                    activeViewId,
-                    activeContentId,
-                    cues,
-                    r2Videos,
-                    videoFolders,
-                    gdriveVideos,
-                    ledLayouts,
-                    activeLedLayoutId,
-                    gdriveFolders,
-                    floorPlanTextureUrl,
-                    // Lighting settings
-                    ambientIntensity,
-                    directionalIntensity,
-                    bloomIntensity,
-                    bloomThreshold,
-                    // Perfect Render settings
-                    perfectRenderEnabled,
-                    envPreset,
-                    envIntensity,
-                    contactShadow,
-                    toneMapping,
-                    spotLights,
-                    reflectionMirror,
-                    reflectionBlur,
-                    reflectionMetalness,
-                });
-            } catch (error) {
-                console.error('Auto-save failed:', error);
-            }
-        }, 2000); // Debounce 2 seconds
-
-        return () => clearTimeout(timeoutId);
-    }, [stageObjects, views, contentTextures, activeViewId, activeContentId, cues, r2Videos, videoFolders, gdriveVideos, ledLayouts, activeLedLayoutId, gdriveFolders, floorPlanTextureUrl, ambientIntensity, directionalIntensity, bloomIntensity, bloomThreshold, perfectRenderEnabled, envPreset, envIntensity, contactShadow, toneMapping, spotLights, reflectionMirror, reflectionBlur, reflectionMetalness, isAuthenticated, isLoading, projectId]);
-
-    // Show loading while checking auth
-    if (isChecking) {
-        return <div className="text-white flex items-center justify-center w-full h-full bg-gray-900">驗證中...</div>;
-    }
-
-    // Show password gate if not authenticated
-    if (!isAuthenticated) {
-        return <PasswordGate onSuccess={() => {
-            setIsAuthenticated(true);
-            loadProjectData();
-        }} />;
-    }
-
-    // Show loading while fetching project data
-    if (isLoading) {
-        return <div className="text-white flex items-center justify-center w-full h-full bg-gray-900">載入專案中...</div>;
-    }
+    if (project.checking) return <div className="text-white flex items-center justify-center w-full h-full bg-gray-900">驗證中...</div>;
+    if (!project.allowed) return <PasswordGate onSuccess={project.signIn} />;
+    if (!project.ready) return project.loading;
+    const currentProjectName = project.name;
 
     return (
         <main className="relative w-full h-full">
+            {project.warning}
             {/* Client Toolbar - Left side tools (models, perfect render, etc.) */}
             <ClientToolbar projectId={projectId} />
 
@@ -346,7 +125,7 @@ export default function VideoProgressEditorPage() {
                 projectName={currentProjectName}
                 mode="video-progress"
                 projectId={projectId}
-                onSave={handleSaveProject}
+                onSave={project.flush}
             />
 
             {/* Client Controls */}
@@ -364,6 +143,8 @@ export default function VideoProgressEditorPage() {
 
             {/* Bottom Left Panel - Views & Cues */}
             <BottomLeftPanel defaultCollapsed={true} />
+
+            <RigPanel />
 
             {/* 3D Scene */}
             <ErrorBoundary>

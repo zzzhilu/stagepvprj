@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState, useMemo, useCallback } from 'react';
+import { useRef, useState, useMemo, useCallback, useEffect } from 'react';
+import { onStageTap } from '@/lib/stage-surface';
 import { useStore, PaperFigure } from '@/store/useStore';
 import { Billboard, Html } from '@react-three/drei';
 import { ThreeEvent, useThree } from '@react-three/fiber';
@@ -99,40 +100,60 @@ function PaperFigureMesh({
     const updatePaperFigurePosition = useStore(s => s.updatePaperFigurePosition);
     const [hovered, setHovered] = useState(false);
     const [showMenu, setShowMenu] = useState(false);
-    const [dragging, setDragging] = useState(false);
     const groupRef = useRef<THREE.Group>(null);
-    const { raycaster } = useThree();
+    const drag = useRef<{ id: number; floor: THREE.Plane; offset: THREE.Vector3; moved: boolean } | null>(null);
+    const [point] = useState(() => new THREE.Vector3());
+    const invalidate = useThree(s => s.invalidate);
+    const canvas = useThree(s => s.gl.domElement);
 
-    // Floor plane for raycasting during drag
-    const floorPlane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
-
-    const handlePointerDown = useCallback((e: ThreeEvent<PointerEvent>) => {
-        if (!isPlacementMode) return;
+    const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+        if (!isPlacementMode || !e.isPrimary || e.button !== 0) return;
         e.stopPropagation();
-        setDragging(true);
-        // Capture pointer so we get move/up events even outside the mesh
+        // Use the surface under the figure's feet, not the global ground.
+        const floor = new THREE.Plane(new THREE.Vector3(0,1,0), -figure.position[1]);
+        if (!e.ray.intersectPlane(floor, point)) return;
+        drag.current = { id: e.pointerId, floor, offset: new THREE.Vector3(...figure.position).sub(point), moved: false };
         (e.target as HTMLElement)?.setPointerCapture?.(e.pointerId);
-    }, [isPlacementMode]);
+    };
 
-    const handlePointerMove = useCallback((e: ThreeEvent<PointerEvent>) => {
-        if (!dragging) return;
+    const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
+        const pointer = drag.current;
+        if (!pointer || pointer.id !== e.pointerId || !isPlacementMode || !groupRef.current) return;
         e.stopPropagation();
+        if (!e.ray.intersectPlane(pointer.floor, point)) return;
+        point.add(pointer.offset);
+        if (groupRef.current.position.distanceToSquared(point) < 1e-8) return;
+        groupRef.current.position.copy(point);
+        pointer.moved = true;
+        invalidate();
+    };
 
-        // Raycast to the floor plane
-        const intersection = new THREE.Vector3();
-        raycaster.ray.intersectPlane(floorPlane, intersection);
-        if (intersection) {
-            // 與放置一致的落地高度(腳底已貼地,直接落在命中點)
-            updatePaperFigurePosition(figure.id, [intersection.x, 0, intersection.z]);
+    const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+        const pointer = drag.current;
+        if (!pointer || pointer.id !== e.pointerId) return;
+        drag.current = null;
+        e.stopPropagation();
+        if (groupRef.current && pointer.moved) {
+            // Persist a single edit, not one localStorage write per move.
+            updatePaperFigurePosition(figure.id, groupRef.current.position.toArray());
         }
-    }, [dragging, raycaster, floorPlane, figure.id, updatePaperFigurePosition]);
+    };
 
-    const handlePointerUp = useCallback((e: ThreeEvent<PointerEvent>) => {
-        if (dragging) {
-            setDragging(false);
-            e.stopPropagation();
-        }
-    }, [dragging]);
+    useEffect(() => {
+        if (!isPlacementMode) return;
+        const group = groupRef.current;
+        const cancel = () => {
+            if (drag.current) group?.position.fromArray(figure.position);
+            drag.current = null;
+            invalidate();
+        };
+        canvas.addEventListener('pointercancel', cancel);
+        return () => {
+            canvas.removeEventListener('pointercancel', cancel);
+            cancel();
+            document.body.style.cursor = '';
+        };
+    }, [canvas, isPlacementMode, figure.position, invalidate]);
 
     const handleClick = useCallback((e: ThreeEvent<MouseEvent>) => {
         if (!isPlacementMode) return;
@@ -237,67 +258,20 @@ export function PaperFigureRenderer() {
     const paperFigures = useStore(s => s.paperFigures);
     const paperFigureMode = useStore(s => s.paperFigureMode);
     const addPaperFigure = useStore(s => s.addPaperFigure);
-    const { scene, raycaster, pointer, camera } = useThree();
+    const { scene, gl, camera } = useThree();
 
-    // 紙片小人尺寸:原 1.045 縮小 15% → 0.888(人形 shape 高約 1.77,縮放後更貼近真人比例)
-    const FIGURE_SCALE = 0.888;
-    // 落地點 Y 微調(場景單位):腳底已在本地 y=0,直接貼地;
-    // 如需整體微調離地高度改此值(正=抬高,負=下沉)
-    const PLACE_Y_OFFSET = 0;
-
-    // 去抖鎖:onPointerMissed 在單次點擊中可能被觸發多次(觸控/多按鈕),
-    // 用時間鎖確保「一次點擊只生成一個」
-    const lastPlaceRef = useRef(0);
-
-    // Use onPointerMissed on a group — when clicking anywhere NOT on a figure mesh,
-    // raycast against the entire scene to find the real intersection point on models/floor
-    const handleSceneClick = useCallback((e: MouseEvent) => {
-        if (!paperFigureMode) return;
-        // 只接受滑鼠左鍵(右鍵/中鍵不放置)
-        if (e.button !== 0) return;
-        // 去抖:120ms 內的重複觸發視為同一次點擊
-        const now = Date.now();
-        if (now - lastPlaceRef.current < 120) return;
-
-        // Update raycaster from pointer
-        raycaster.setFromCamera(pointer, camera);
-
-        // Raycast against all scene children (models, floor, etc.)
-        const intersects = raycaster.intersectObjects(scene.children, true)
-            .filter(hit => {
-                // 跳過不可見物件、helper(axesHelper/gizmo 等)、無面幾何
-                const o = hit.object as THREE.Mesh;
-                if (!o.visible) return false;
-                if (o.type.includes('Helper') || o.type === 'Line' || o.type === 'LineSegments') return false;
-                if (!o.geometry) return false;
-                // 跳過紙片小人自身(避免疊放時打到別的小人)
-                let obj: THREE.Object3D | null = hit.object;
-                while (obj) {
-                    if (obj.userData?.isPaperFigure) return false;
-                    if (obj.visible === false) return false;
-                    obj = obj.parent;
-                }
-                return true;
+    useEffect(() => {
+        return onStageTap(gl.domElement, scene, camera, () => useStore.getState().paperFigureMode, point => {
+            const colorIdx = Math.floor(Math.random() * FIGURE_COLORS.length);
+            addPaperFigure({
+                id: 'fig_' + Date.now() + '_' + Math.random().toString(36).slice(2,6),
+                position: point.toArray(), scale: .888, color: FIGURE_COLORS[colorIdx],
             });
-
-        if (intersects.length === 0) return;
-
-        // intersectObjects 已依距離排序,取最近的命中點 = 使用者實際看到的表面
-        const point = intersects[0].point;
-        lastPlaceRef.current = now;
-        const colorIdx = Math.floor(Math.random() * FIGURE_COLORS.length);
-
-        addPaperFigure({
-            id: `fig_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            // 落地點微調:命中點略微上抬,避免腳陷入地面/浮空(見 PLACE_Y_OFFSET)
-            position: [point.x, point.y + PLACE_Y_OFFSET, point.z],
-            scale: FIGURE_SCALE,
-            color: FIGURE_COLORS[colorIdx],
-        });
-    }, [paperFigureMode, addPaperFigure, scene, raycaster, pointer, camera]);
+        }, true);
+    }, [addPaperFigure, scene, gl, camera]);
 
     return (
-        <group onPointerMissed={handleSceneClick} userData={{ isPaperFigure: true }}>
+        <group userData={{ isPaperFigure: true }}>
             {/* Render all figures */}
             {paperFigures.map(figure => (
                 <PaperFigureMesh

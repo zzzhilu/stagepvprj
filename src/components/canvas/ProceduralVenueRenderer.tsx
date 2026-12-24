@@ -19,7 +19,7 @@ const SPECIAL_MATERIALS: MaterialId[] = ['emissive', 'emissiveMesh', 'projection
  * 向量建模場館渲染器(model_path = `__proc__:<id>`)。
  *
  * - 幾何由 spec 即時生成,無任何網路下載;同材質合併為一個 mesh、座椅為一個 InstancedMesh。
- * - 場館為靜態物件:transform 直接套用,不做 cue 插值(與 GLB 場館行為一致)。
+ * - 外層統一處理機關、Cue 與空間位置。
  * - 材質:場館主體跟隨物件的材質(後台材質面板可換材質球與微調);spec 指定 material 的部件(舞台面、座椅)維持固定材質。
  *   支援 renderMode(wireframe / clay / beauty / 完美渲染)。
  */
@@ -135,12 +135,10 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
         for (const bank of banks) bank.update(camera, perfectRenderEnabled || renderMode !== 'beauty');
     });
 
-    const inst = object.instances[0] || { pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
-
     if (!def || !built) {
         // 未知的場館 id(例如舊版程式碼開新專案):顯示警示框而不是整個場景崩潰
         return (
-            <group ref={groupRef} position={inst.pos}>
+            <group ref={groupRef}>
                 <mesh>
                     <boxGeometry args={[2, 2, 2]} />
                     <meshStandardMaterial color="orange" wireframe />
@@ -150,7 +148,7 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
     }
 
     return (
-        <group ref={groupRef} position={inst.pos} rotation={inst.rot} scale={inst.scale} onClick={onClick}>
+        <group ref={groupRef} onClick={onClick}>
             {built.groups.map(g => (
                 <mesh
                     key={g.material ?? '__main__'}

@@ -1,42 +1,27 @@
 import { useThree } from '@react-three/fiber';
 import { useStore } from '@/store/useStore';
-import { useEffect, RefObject } from 'react';
-import { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { useEffect, type RefObject } from 'react';
+import type { OrbitControls } from 'three-stdlib';
+import { PerspectiveCamera, Vector3 } from 'three';
 
-interface CameraCaptureProps {
-    controlsRef: any;
-}
-
-export function CameraCapture({ controlsRef }: CameraCaptureProps) {
-    const { camera } = useThree();
-    const capturePending = useStore((state) => state.capturePending);
-    const confirmCapture = useStore((state) => state.confirmCapture);
-
+export function CameraCapture({ controlsRef }: { controlsRef: RefObject<OrbitControls | null> }) {
+    const camera = useThree(state => state.camera);
+    const pending = useStore(s => s.capturePending);
     useEffect(() => {
-        if (capturePending) {
-            // Capture current camera state
-            const position = camera.position.toArray() as [number, number, number];
-
-            // Get target from controls if available
-            let target: [number, number, number] = [0, 0, 0];
-            if (controlsRef.current) {
-                target = controlsRef.current.target.toArray() as [number, number, number];
-            } else {
-                // Fallback: project unit vector forward
-                // const forward = new THREE.Vector3(0, 0, -1);
-                // forward.applyQuaternion(camera.quaternion);
-                // forward.add(camera.position);
-                // target = forward.toArray();
-            }
-
-            confirmCapture({
-                position,
-                target,
-                fov: (camera as any).fov
-            });
-        }
-    }, [capturePending, camera, confirmCapture, controlsRef]);
+        if (!pending) return;
+        const state = useStore.getState();
+        if (!state.capturePending) return;
+        const position = camera.getWorldPosition(new Vector3());
+        // Walking disables orbit controls. Preserve where the
+        // viewer was looking instead of pointing a saved shot at the origin.
+        const target = !state.walkMode && controlsRef.current ? controlsRef.current.target :
+            camera.getWorldDirection(new Vector3()).multiplyScalar(3).add(position);
+        state.confirmCapture({
+            position: position.toArray(),
+            target: target.toArray(),
+            fov: camera instanceof PerspectiveCamera ? camera.fov : state.fov,
+        });
+    }, [pending, camera, controlsRef]);
 
     return null;
 }
-

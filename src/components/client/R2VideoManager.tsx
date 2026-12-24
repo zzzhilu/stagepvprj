@@ -4,6 +4,9 @@ import { useStore, R2Video, VideoFolder } from '@/store/useStore';
 import { adminAuthHeaders } from '@/lib/admin-client';
 import { useState, useRef } from 'react';
 
+import { playR2Video } from '@/lib/client-playback';
+import { stageSessionId } from '@/lib/stage-project';
+
 interface R2VideoManagerProps {
     projectId: string;
     onSave?: () => void; // Callback to trigger project save
@@ -14,13 +17,11 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
     const addR2Video = useStore((state) => state.addR2Video);
     const removeR2Video = useStore((state) => state.removeR2Video);
     const updateR2Video = useStore((state) => state.updateR2Video);
-    const setActiveContent = useStore((state) => state.setActiveContent);
     const addContentTexture = useStore((state) => state.addContentTexture);
     const removeContentTexture = useStore((state) => state.removeContentTexture);
     const contentTextures = useStore((state) => state.contentTextures);
     const setLoading = useStore((state) => state.setLoading);
     const cues = useStore((state) => state.cues);
-    const applyCue = useStore((state) => state.applyCue);
     const videoFolders = useStore((state) => state.videoFolders);
     const addVideoFolder = useStore((state) => state.addVideoFolder);
     const removeVideoFolder = useStore((state) => state.removeVideoFolder);
@@ -48,6 +49,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
         const isImage = validImageTypes.includes(file.type);
 
         setError(null);
+        const session = stageSessionId();
         setUploading(true);
         setUploadProgress(0);
 
@@ -67,7 +69,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                 throw new Error(data.details || data.error || 'Failed to get upload URL');
             }
 
-            const { uploadUrl, publicUrl, videoId, filename, key } = await presignedResponse.json();
+            const { uploadUrl, publicUrl, videoId, filename } = await presignedResponse.json();
 
             // Step 2: Upload file directly to R2 using presigned URL
             const xhr = new XMLHttpRequest();
@@ -95,6 +97,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                 xhr.send(file);
             });
 
+            if (session !== stageSessionId()) return;
             // Step 3: Add video to store
             const newVideo: R2Video = {
                 id: videoId,
@@ -113,17 +116,14 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                 type: isImage ? 'image' : 'r2_video',
             });
 
-            // Trigger save callback after state updates
-            // Use setTimeout to ensure Zustand state updates have completed
-            setTimeout(() => {
-                onSave?.();
-            }, 100);
+            onSave?.();
 
             // Reset input
             if (fileInputRef.current) {
                 fileInputRef.current.value = '';
             }
         } catch (err) {
+            if (session !== stageSessionId()) return;
             console.error('Upload error:', err);
             setError(err instanceof Error ? err.message : '上傳失敗');
         } finally {
@@ -137,6 +137,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
             return;
         }
 
+        const session = stageSessionId();
         setLoading(true, '刪除中...');
 
         try {
@@ -166,6 +167,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                 throw new Error(data.details || data.error || 'Failed to delete from R2');
             }
 
+            if (session !== stageSessionId()) return;
             // Remove from store
             removeR2Video(video.id);
 
@@ -175,11 +177,9 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                 removeContentTexture(video.id);
             }
 
-            // Trigger save callback after state updates
-            setTimeout(() => {
-                onSave?.();
-            }, 100);
-        } catch (err: any) {
+            onSave?.();
+        } catch (err) {
+            if (session !== stageSessionId()) return;
             console.error('Delete error:', err);
             const errorMessage = err instanceof Error ? err.message : '刪除失敗';
 
@@ -198,9 +198,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                 if (existingTexture) {
                     removeContentTexture(video.id);
                 }
-                setTimeout(() => {
-                    onSave?.();
-                }, 100);
+                onSave?.();
                 setError(`${errorMessage} (因憑證錯誤，已強制從列表移除)`);
             } else {
                 setError(errorMessage);
@@ -217,33 +215,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
         setTimeout(() => setCopiedId(null), 2000);
     };
 
-    const handlePlay = (video: R2Video) => {
-        // Find or create ContentTexture for this video/image
-        let texture = contentTextures.find(t => t.id === video.id);
-
-        if (!texture) {
-            // Detect if this is an image based on file extension or URL
-            const lowerName = video.filename.toLowerCase();
-            const lowerUrl = video.r2_url.toLowerCase();
-            const isImageFile = /\.(jpg|jpeg|png|gif|webp|bmp|svg)$/i.test(lowerName) ||
-                /\.(jpg|jpeg|png|gif|webp|bmp|svg)$/i.test(lowerUrl);
-
-            // Create ContentTexture with correct type
-            texture = {
-                id: video.id,
-                name: video.filename,
-                file_path: video.r2_url,
-                type: isImageFile ? 'image' : 'r2_video',
-            };
-            addContentTexture(texture);
-        }
-
-        setActiveContent(video.id);
-
-        if (video.cueId) {
-            applyCue(video.cueId);
-        }
-    };
+    const handlePlay = (video: R2Video) => playR2Video(video, { keepLibrary: true });
 
     const formatDate = (timestamp: number) => {
         return new Date(timestamp).toLocaleDateString('zh-TW', {
@@ -263,20 +235,20 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
             createdAt: Date.now(),
             isCollapsed: false,
         });
-        setTimeout(() => onSave?.(), 100);
+        onSave?.();
     };
 
     const handleRenameFolder = (folder: VideoFolder) => {
         const name = prompt('請輸入新的資料夾名稱：', folder.name);
         if (!name) return;
         updateVideoFolder(folder.id, { name });
-        setTimeout(() => onSave?.(), 100);
+        onSave?.();
     };
 
     const handleDeleteFolder = (folder: VideoFolder) => {
         if (!confirm(`確定要刪除資料夾「${folder.name}」嗎？\n資料夾內的檔案將被移至未分類。`)) return;
         removeVideoFolder(folder.id);
-        setTimeout(() => onSave?.(), 100);
+        onSave?.();
     };
 
     // Sort function for videos
@@ -339,7 +311,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                             onChange={(e) => {
                                 const newFolderId = e.target.value || undefined;
                                 updateR2Video(video.id, { folderId: newFolderId });
-                                setTimeout(() => onSave?.(), 100);
+                                onSave?.();
                             }}
                             className="bg-gray-700/80 border border-gray-600 text-gray-300 text-xs rounded-md px-2 py-1 appearance-none cursor-pointer hover:border-violet-500/50 focus:border-violet-500 focus:outline-none transition-colors max-w-[120px] truncate"
                             title="放入資料夾"
@@ -360,7 +332,7 @@ export function R2VideoManager({ projectId, onSave }: R2VideoManagerProps) {
                             onChange={(e) => {
                                 const newCueId = e.target.value || undefined;
                                 updateR2Video(video.id, { cueId: newCueId });
-                                setTimeout(() => onSave?.(), 100);
+                                onSave?.();
                             }}
                             className="bg-gray-700/80 border border-gray-600 text-gray-300 text-xs rounded-md px-2 py-1 appearance-none cursor-pointer hover:border-violet-500/50 focus:border-violet-500 focus:outline-none transition-colors max-w-[120px] truncate"
                             title="分享時套用的 Cue"

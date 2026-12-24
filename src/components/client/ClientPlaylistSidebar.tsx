@@ -1,14 +1,16 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { matchCueForFilename } from '@/lib/cue-match';
-import { useStore } from '@/store/useStore';
-import { resolveGDriveUrl } from '@/lib/gdrive-direct';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useStore, type GDriveVideo } from '@/store/useStore';
+import { playGDriveVideo } from '@/lib/client-playback';
+import { syncGDriveFolder } from '@/lib/gdrive-sync';
+import { stageSessionId } from '@/lib/stage-project';
 import { ProjectService } from '@/lib/project-service';
 
-export function ClientPlaylistSidebar({ projectId }: { projectId: string }) {
+export function ClientPlaylistSidebar({ projectId, playFirst = true }: { projectId: string; playFirst?: boolean }) {
     const [isOpen, setIsOpen] = useState(true);
-    const [hasAutoPlayed, setHasAutoPlayed] = useState(false);
+    const selected = useRef(false);
+    const request = useRef<AbortController | null>(null);
     const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
     const [isSyncing, setIsSyncing] = useState(false);
     const [lastSync, setLastSync] = useState<number | null>(null);
@@ -16,16 +18,12 @@ export function ClientPlaylistSidebar({ projectId }: { projectId: string }) {
     // 從 store 取得專案的影片清單與相關函式
     const gdriveVideos = useStore(state => state.gdriveVideos);
     const gdriveFolders = useStore(state => state.gdriveFolders);
-    const setContentTextures = useStore(state => state.setContentTextures);
-    const setActiveContent = useStore(state => state.setActiveContent);
-    const setVideoPlaying = useStore(state => state.setVideoPlaying);
-    const applyCue = useStore(state => state.applyCue);
-
     // 取得當前專案綁定的 GDrive 資料夾 ID (與後台管理同步)
     const currentFolderId = gdriveFolders[projectId] || '';
     
     // 過濾出屬於該資料夾的影片
-    const projectVideos = gdriveVideos.filter((v: any) => v.folderId === currentFolderId);
+    const activeId = useStore(s => s.activeContentId);
+    const projectVideos = gdriveVideos.filter(v => v.folderId === currentFolderId);
 
     const formatDisplayName = (name: string) => {
         let formatted = name.replace(/\.[^.]+$/, ''); // 去除副檔名
@@ -34,151 +32,73 @@ export function ClientPlaylistSidebar({ projectId }: { projectId: string }) {
     };
     const isImageFile = (filename: string) => /\.(jpg|jpeg|png|gif|webp|bmp|svg)$/i.test(filename);
 
-    const handleVideoSelect = async (video: any) => {
-        const isImage = isImageFile(video.filename);
-
-        // Add to loading state
+    const handleVideoSelect = useCallback(async (video: GDriveVideo) => {
+        selected.current = true;
         setLoadingIds(prev => new Set(prev).add(video.id));
-
-        // Resolve GDrive URL directly (bypasses Vercel bandwidth)
-        let filePath: string;
         try {
-            filePath = await resolveGDriveUrl(video.driveFileId);
-        } catch {
-            filePath = `/api/drive/stream/${video.driveFileId}`;
+            await playGDriveVideo(video);
+        } finally {
+            setLoadingIds(prev => {
+                const next = new Set(prev);
+                next.delete(video.id);
+                return next;
+            });
         }
-
-        setLoadingIds(prev => {
-            const next = new Set(prev);
-            next.delete(video.id);
-            return next;
-        });
-
-        // 轉換為 contentTextures 能夠接受的格式
-        const videoTexture = {
-            id: video.id,
-            name: video.filename,
-            file_path: filePath,
-            type: (isImage ? 'image' : 'r2_video') as 'image' | 'r2_video',
-            // 帶回時間軸 cue —— 缺這行會讓 VideoTimelineController 讀不到 cue,時間軸功能失效
-            timelineCues: video.timelineCues,
-        };
-
-        // 像預設的分享頁面邏輯一樣，切換目前的 texture 並讓其成為 active
-        setContentTextures([videoTexture]);
-        setActiveContent(video.id);
-        
-        if (!isImage) {
-            setVideoPlaying(true);
-        }
-
-        // Cue 優先級:時間軸 cues > 後台/檔名指定的單一 cue。
-        // 若此影片有時間軸 cues,交由 VideoTimelineController 全權驅動(含機關),
-        // 不再 applyCue,避免兩套同時寫 rigValues 打架。
-        const hasTimeline = Array.isArray(video.timelineCues) && video.timelineCues.length > 0;
-        if (video.cueId && !hasTimeline) {
-            // 小延遲確保前面狀態更新後才吃燈光等 cue
-            setTimeout(() => applyCue(video.cueId), 100);
-        }
-    };
+    }, []);
 
     const fetchLatestVideos = useCallback(async (opts?: { manual?: boolean }) => {
         if (!currentFolderId) return;
-        if (opts?.manual) setIsSyncing(true);
+        request.current?.abort();
+        const controller = new AbortController();
+        request.current = controller;
+        const { signal } = controller;
+        const session = stageSessionId();
+        const before = useStore.getState().activeContentId;
+        const current = () => !signal.aborted && session === stageSessionId();
+        const start = (first?: GDriveVideo) => {
+            const state = useStore.getState();
+            if (!first || selected.current || !playFirst || opts?.manual || state.liveRole === 'following' ||
+                state.activeContentId !== before || !current()) return;
+            selected.current = true;
+            if (state.activeContentId !== first.id) void handleVideoSelect(first);
+        };
+        setIsSyncing(!!opts?.manual);
         try {
-            const res = await fetch(`/api/drive/sync?folderId=${currentFolderId}${opts?.manual ? '&t=' + Date.now() : ''}`);
-            if (!res.ok) return;
-            
-            const data = await res.json();
-            
-            const currentState = useStore.getState();
-            const currentGDriveVideos = currentState.gdriveVideos || [];
-                const currentCues = currentState.cues || [];
-                const currentProjectVideos = currentGDriveVideos.filter((v: any) => v.folderId === currentFolderId);
-
-                // 以 driveFileId(穩定的 Google 檔案 ID)為錨點,從「所有」既有影片捞既存資料,
-                // 不限本資料夾 —— 避免 timelineCues/cueId 在 sync 重建時遺失。
-                const findExistingByDriveId = (driveId: string) =>
-                    currentGDriveVideos.find((v: any) => v.driveFileId === driveId);
-                
-                const newVideos = data.videos.map((vid: any) => {
-                    const existing = currentProjectVideos.find((p: any) => p.driveFileId === vid.id)
-                        || findExistingByDriveId(vid.id);
-                    
-                    const autoCueId = matchCueForFilename(vid.name, currentCues);
-
-                    if (existing) {
-                        return {
-                            ...existing,
-                            cueId: existing.cueId || autoCueId,
-                            filename: vid.name,
-                            thumbnail_url: vid.thumbnail_url,
-                            size: vid.size,
-                            folderId: currentFolderId,
-                            // 明確保留時間軸 cue(...existing 已含,此處再次明示防未來改動誤刪)
-                            timelineCues: existing.timelineCues,
-                        };
-                    }
-
-                    return {
-                        id: Math.random().toString(36).substring(2, 9),
-                        driveFileId: vid.id,
-                        filename: vid.name,
-                        thumbnail_url: vid.thumbnail_url,
-                        uploadedAt: new Date(vid.createdTime).getTime(),
-                        size: vid.size,
-                        folderId: currentFolderId,
-                        cueId: autoCueId,
-                    };
-                });
-
-                const otherVideos = currentGDriveVideos.filter((v: any) => v.folderId !== currentFolderId);
-                const updatedVideos = [...otherVideos, ...newVideos];
-                
-                currentState.setGDriveVideos(updatedVideos);
-
-                // Write updated video list back to Firestore so admin backend stays in sync
-                ProjectService.updateProject(projectId, { gdriveVideos: updatedVideos }).catch(err =>
-                    console.warn('Client sync write-back failed (non-critical):', err)
+            const result = await syncGDriveFolder(projectId, currentFolderId, { manual: opts?.manual, signal });
+            if (!current() || !result) return;
+            // Skip no-op cloud writes and preserve the existing folder sync workflow.
+            if (result.changed) {
+                ProjectService.updateProject(projectId, { gdriveVideos: result.all }).catch(err =>
+                    console.warn('Client sync write-back failed:', err)
                 );
-
-                // Auto-play the first video if this is initial load
-                if (!hasAutoPlayed && newVideos.length > 0) {
-                    handleVideoSelect(newVideos[0]);
-                    setHasAutoPlayed(true);
-                }
-
-            } catch (error) {
-                console.error("Client sync failed:", error);
-                
-                // Fallback: Auto-play the first video from cached global state if sync failed
-                if (!hasAutoPlayed && projectVideos.length > 0) {
-                    handleVideoSelect(projectVideos[0]);
-                    setHasAutoPlayed(true);
-                }
-            } finally {
-                setLastSync(Date.now());
-                if (opts?.manual) setIsSyncing(false);
             }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentFolderId, hasAutoPlayed, projectId]);
+            setLastSync(Date.now());
+            start(result.videos[0]);
+        } catch (error) {
+            if (!current()) return;
+            console.warn('Client sync failed:', error);
+            start(useStore.getState().gdriveVideos.find(v => v.folderId === currentFolderId));
+        } finally {
+            if (current()) setIsSyncing(false);
+        }
+    }, [currentFolderId, playFirst, projectId, handleVideoSelect]);
 
-    // 掛載 / 資料夾變更時自動同步一次
     useEffect(() => {
-        fetchLatestVideos();
+        selected.current = false;
+        void fetchLatestVideos();
+        return () => request.current?.abort();
     }, [fetchLatestVideos]);
-
 
     return (
         <div 
-            className={`absolute right-4 top-20 bottom-20 z-50 pointer-events-auto transition-transform duration-300 ease-in-out ${
+            className={`stage-playlist absolute right-4 top-20 bottom-20 z-50 pointer-events-auto transition-transform duration-300 ease-in-out ${
                 isOpen ? 'translate-x-0' : 'translate-x-[calc(100%+1rem)]'
             }`} 
-            style={{ width: '16rem' }}
+            data-open={isOpen}
         >
             {/* 收合/展開按鈕 - 面板左側垂直置中，收合後靠窗邊，收合時變暗 */}
             <button 
-                onClick={() => setIsOpen(!isOpen)}
+                aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)}
                 className={`absolute -left-6 top-1/2 -translate-y-1/2 z-10 bg-gray-800/80 backdrop-blur text-green-400 p-1 rounded-l-md shadow-[0_0_10px_rgba(0,0,0,0.4)] border border-r-0 border-green-500/40 hover:bg-gray-700 hover:border-green-400 transition-all duration-300 ${
                     !isOpen ? 'opacity-50 hover:opacity-100' : 'opacity-100'
                 }`}
@@ -194,7 +114,7 @@ export function ClientPlaylistSidebar({ projectId }: { projectId: string }) {
 
             {/* 面板主體 - 隨外容器滑動，自身僅做淡入/淡出 */}
             <div 
-                className={`w-full h-full flex flex-col bg-gray-900/40 backdrop-blur-xl border border-green-500/30 rounded-xl shadow-[0_0_20px_rgba(34,197,94,0.1)] overflow-hidden transition-opacity duration-300 ease-in-out ${
+                inert={!isOpen} className={`w-full h-full flex flex-col bg-gray-900/40 backdrop-blur-xl border border-green-500/30 rounded-xl shadow-[0_0_20px_rgba(34,197,94,0.1)] overflow-hidden transition-opacity duration-300 ease-in-out ${
                     isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
                 }`}
             >
@@ -224,8 +144,8 @@ export function ClientPlaylistSidebar({ projectId }: { projectId: string }) {
                             目前沒有可播放的影片或圖片
                         </div>
                     ) : (
-                        projectVideos.map((video: any) => {
-                            const isActive = useStore.getState().activeContentId === video.id;
+                        projectVideos.map(video => {
+                            const isActive = activeId === video.id;
                             const isLoading = loadingIds.has(video.id);
                             const isImage = isImageFile(video.filename);
                             

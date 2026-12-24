@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024" viewBox="0 0 2048 1024">
+  <defs>
+    <linearGradient id="sky" x1=".04" y1=".15" x2=".98" y2=".87">
+      <stop stop-color="#040921"/><stop offset=".3" stop-color="#064879"/><stop offset=".55" stop-color="#121342"/>
+      <stop offset=".8" stop-color="#590e33"/><stop offset="1" stop-color="#100819"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#0bafff"/><stop offset=".3" stop-color="#c9fdff"/>
+      <stop offset=".62" stop-color="#fff6e6"/><stop offset="1" stop-color="#ff6d37"/>
+    </linearGradient>
+    <radialGradient id="ice"><stop stop-color="#caffff"/><stop offset=".2" stop-color="#46deff"/>
+      <stop offset=".64" stop-color="#146bff" stop-opacity=".48"/><stop offset="1" stop-color="#08154a" stop-opacity="0"/></radialGradient>
+    <radialGradient id="fire"><stop stop-color="#fffdca"/><stop offset=".19" stop-color="#ff9c46"/>
+      <stop offset=".49" stop-color="#fe4623" stop-opacity=".77"/><stop offset="1" stop-color="#880536" stop-opacity="0"/></radialGradient>
+    <radialGradient id="moon" cx=".71" cy=".33" r=".8">
+      <stop stop-color="#03030d"/><stop offset=".76" stop-color="#04081c"/><stop offset=".98" stop-color="#093a56"/><stop offset="1" stop-color="#218fc9"/>
+    </radialGradient>
+    <pattern id="stars" patternUnits="userSpaceOnUse" width="361" height="213">
+      <path fill="#e2e6ff" d="M22 89h2v2h-2zM312 70h3v3h-3zM211 190h2v2h-2zM149 11h1v1h-1zM118 162h2v2h-2zM213 21h3v3h-3zM90 58h2v2h-2zM71 203h2v2h-2z"/>
+    </pattern>
+    <g id="orbit" fill="none" stroke="url(#rim)">
+      <ellipse rx="864" ry="133" stroke-width="3"/>
+      <ellipse rx="893" ry="148" stroke-width="1.5"/>
+      <ellipse rx="958" ry="166" stroke-width="9" stroke-opacity=".42"/>
+      <ellipse rx="1072" ry="175" stroke-dasharray="2 9" stroke-width="6"/>
+    </g>
+  </defs>
+  <rect width="2048" height="1024" fill="url(#sky)"/>
+  <ellipse cx="652" cy="628" rx="917" ry="696" fill="url(#ice)"/>
+  <ellipse cx="1470" cy="408" rx="760" ry="658" fill="url(#fire)"/>
+  <rect width="2048" height="1024" fill="url(#stars)" opacity=".8"/>
+  <g transform="translate(1024 512) rotate(-16)">
+    <use href="#orbit"/>
+    <circle r="415" fill="none" stroke="url(#rim)" stroke-width="2"/>
+    <circle r="444" fill="none" stroke="url(#rim)" stroke-dasharray="1 8" stroke-width="20"/>
+    <circle r="337" fill="url(#moon)" stroke="url(#rim)" stroke-width="10"/>
+    <path d="M-856 19C-756 164 738 178 860 18" stroke="url(#rim)" stroke-width="6" fill="none"/>
+    <path d="M-1040 35C-709 248 787 230 1024 45" stroke="url(#rim)" stroke-width="2" fill="none"/>
+    <ellipse cx="-337" rx="532" ry="12" fill="url(#ice)"/>
+    <ellipse cx="337" rx="604" ry="22" fill="url(#fire)"/>
+  </g>
+</svg>

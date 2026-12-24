@@ -36,11 +36,11 @@ main {
 @keyframes fade-in-down {
   0% {
     opacity: 0;
-    transform: translateX(-50%) translateY(-12px);
+    transform: translateY(-12px);
   }
   100% {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translateY(0);
   }
 }
 
@@ -71,4 +71,231 @@ main {
 .loading-brand-fade-in {
   opacity: 0;
   animation: loading-brand-in 0.5s ease-out forwards;
+}
+/* Keep the original left rail, rig and Cue controls reachable on short screens. */
+.stage-rigs, .stage-views {
+  --views-h: clamp(96px, 28vh, 176px);
+  --views-h: clamp(96px, 28dvh, 176px);
+  --edge-b: max(16px, env(safe-area-inset-bottom));
+  --edge-l: env(safe-area-inset-left, 0px);
+  --rail: 0px;
+  bottom: var(--edge-b);
+}
+.stage-rigs { --below: 0px; --gap: 56px; bottom: calc(var(--edge-b) + var(--below)); }
+.stage-rigs[data-above="open"] { --below: calc(var(--views-h) + 12px); }
+.stage-rigs[data-above="closed"] { --below: 44px; }
+.stage-rigs[data-toolbar="true"] { --gap: 96px; }
+.stage-rigs[data-collapsed="true"] { --gap: 16px; }
+.stage-rigs { left: calc(var(--edge-l) + var(--gap)); }
+.stage-views { left: calc(var(--edge-l) + 16px + var(--rail)); }
+.stage-rig-card { width: min(16rem, calc(100vw - var(--edge-l) - var(--gap) - 52px - env(safe-area-inset-right))); }
+.stage-rig-list {
+  max-height: min(45dvh, calc(100dvh - var(--below) - var(--edge-b) - 104px));
+  overscroll-behavior: contain;
+}
+.stage-view-card {
+  max-width: calc(100vw - var(--edge-l) - var(--rail) - 76px - env(safe-area-inset-right));
+  max-height: var(--views-h);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.stage-views button, .stage-rigs button { touch-action: manipulation; }
+.stage-camera-menu { max-height: min(300px, 75dvh); overflow-y: auto; }
+.stage-watermark { max-width: min(45vw, 42rem); }
+.stage-image-badge { pointer-events: none; }
+.stage-tools[data-expanded="true"] { left: env(safe-area-inset-left, 0px); }
+@media (pointer: coarse) {
+  .stage-tools > button { width: 32px; min-height: 54px; }
+  .stage-rig-list input[type="range"] { display: block; height: 28px; touch-action: pan-y; }
+  .stage-rig-list button { min-height: 28px; }
+  .stage-rigs input[inputmode="decimal"] { font-size: 16px; }
+  .stage-rig-list { max-height: min(43dvh, calc(100dvh - var(--below) - var(--edge-b) - 100px)); }
+  .stage-views > div > button, .stage-rigs > div > button { width: 38px; height: 38px; }
+}
+@media (max-height: 590px) {
+  .stage-views[data-toolbar="true"] { --rail: 54px; }
+  .stage-rigs[data-collapsed="true"][data-toolbar="true"] { --gap: 88px; }
+  .stage-tool-buttons { gap: 3px; padding-block: 5px; }
+  .stage-tool-buttons button.group { height: min(40px, calc((100dvh - 44px) / 9)); }
+  .stage-rigs[data-above="closed"] { --below: 48px; }
+  .stage-rig-list { padding: 5px 10px; max-height: min(48dvh, calc(100dvh - var(--below) - var(--edge-b) - 66px)); }
+  .stage-view-card { padding: 8px; }
+}
+@media (max-width: 700px) {
+  .stage-rigs:not([data-collapsed="true"])[data-toolbar="false"] { --gap: 44px; }
+  .stage-rig-card { background-color: rgb(0 0 0 / 65%); }
+  .stage-watermark { max-width: 42vw; bottom: max(16px, env(safe-area-inset-bottom)); right: 10px; }
+  .stage-watermark > div { padding: 6px 9px; }
+  .stage-watermark span { font-size: 10px; }
+  .stage-image-badge { font-size: 10px; padding: 5px 8px; }
+  .stage-video-mini { max-width: calc(100vw - 148px); }
+  .stage-video-controls { max-height: 44dvh; overflow: auto; padding: 10px; }
+  main:has(.stage-views[data-collapsed="false"]) .stage-watermark { visibility: hidden; }
+}
+@media (min-width: 701px) and (min-height: 620px) {
+  .stage-rigs[data-collapsed="false"][data-above="closed"] { --below: 192px; }
+}
+.stage-layout-options { max-width: calc(100vw - 218px); overflow-x: auto; overscroll-behavior-x: contain; }
+.stage-rig-list .text-gray-600 { color: #9399a6; }
+@media (max-width: 700px) {
+  .stage-layout-options {
+    position: absolute; left: -60px; top: 54px; max-width: calc(100vw - 24px);
+    background-color: rgb(0 0 0 / 87%);
+  }
+  .stage-layout-options button { min-height: 32px; }
+  .stage-rig-list { padding-block: 6px; max-height: min(27dvh, calc(100dvh - var(--below) - var(--edge-b) - 112px)); }
+  .stage-rig-list > * { margin-block: 0 4px; }
+  .stage-rigs[data-above="open"] .stage-rig-list { max-height: clamp(76px, 14dvh, 145px); }
+  .stage-sketch-tools { left: calc(90px + env(safe-area-inset-left)); }
+  .stage-sketch-tools .absolute > div { max-width: 52vw; flex-wrap: wrap; }
+}
+@media (max-height: 540px) {
+  .stage-sketch-tools {
+    left: 50%; top: auto; bottom: 6px; translate: -50% 0; flex-direction: row;
+    flex-wrap: wrap; justify-content: center; width: max-content; max-width: 94vw; padding-block: 6px;
+  }
+  .stage-sketch-tools > .h-px { display: none; }
+  .stage-sketch-tools .absolute { left: 50%; bottom: calc(100% + 14px); top: auto; translate: -50% 0; margin: 0; }
+  .stage-sketch-tools .absolute > div { width: max-content; max-width: 50vw; flex-wrap: wrap; }
+  .stage-rigs:not([data-collapsed="true"]) .stage-rig-card { width: min(212px, calc(100vw - 150px)); }
+  .stage-rig-list { max-height: min(40dvh, calc(100dvh - var(--below) - var(--edge-b) - 112px)); }
+  .stage-rigs[data-above="open"] .stage-rig-list { max-height: max(60px, calc(100dvh - var(--below) - var(--edge-b) - 112px)); }
+}
+/* Keep camera presets on the same row as Cues on a sideways phone. */
+@media (max-height: 540px) {
+  .stage-rigs, .stage-views { --views-h: 82px; }
+  .stage-view-card { flex-direction: row; gap: 10px; padding: 6px 10px; }
+  .stage-view-card > div { min-width: 0; }
+  .stage-view-card > div > .flex-wrap {
+    padding: 3px; margin: -3px; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+  }
+  .stage-view-card button, .stage-view-card input { flex-shrink: 0; }
+  .stage-view-card button.w-12 { width: 36px; height: 36px; }
+}
+
+.stage-video-controls, .stage-video-mini { bottom: max(16px, env(safe-area-inset-bottom)); }
+.stage-video-controls input { min-width: 0; }
+.stage-video-mini:focus-visible { outline: 2px solid #8de1c5; outline-offset: 4px; }
+.stage-video-mini > div:last-child { background-color: rgb(255 255 255 / 23%); }
+@media (max-width: 1340px) and (min-height: 541px) {
+  main:has(.stage-video-controls) :is(.stage-views, .stage-rigs) {
+    --edge-b: calc(max(16px, env(safe-area-inset-bottom)) + var(--stage-player-height, 128px) + 10px);
+  }
+  main:has(.stage-video-controls) .stage-rigs[data-above="closed"] { --below: 48px; }
+  main:has(.stage-video-controls) .stage-rigs[data-above="open"] .stage-rig-list {
+    max-height: clamp(68px, calc(100dvh - var(--below) - var(--edge-b) - 114px), 27dvh);
+  }
+  main:has(.stage-video-mini, .stage-image-badge) .stage-views[data-collapsed="false"] {
+    --edge-b: calc(max(16px, env(safe-area-inset-bottom)) + 42px);
+  }
+  main:has(.stage-video-mini, .stage-image-badge) .stage-rigs[data-above="open"] {
+    --edge-b: calc(max(16px, env(safe-area-inset-bottom)) + 42px);
+  }
+  main:has(.stage-video-controls, .stage-video-mini) .stage-watermark { visibility: hidden; }
+}
+@media (max-height: 540px) {
+  .stage-video-controls, .stage-video-mini, .stage-image-badge {
+    left: auto; right: max(8px, env(safe-area-inset-right)); translate: 0 0;
+    width: min(44vw, 420px); max-width: none;
+  }
+  .stage-video-controls { padding: 8px; max-height: 48dvh; overflow-y: auto; }
+  main:has(.stage-video-controls, .stage-video-mini, .stage-image-badge) .stage-view-card {
+    max-width: calc(56vw - var(--edge-l) - var(--rail) - 84px - env(safe-area-inset-right));
+  }
+  main:has(.stage-video-controls) .stage-rig-card {
+    width: min(212px, calc(56vw - var(--edge-l) - var(--gap) - 58px - env(safe-area-inset-right)));
+  }
+  main:has(.stage-video-controls, .stage-video-mini) .stage-watermark { visibility: hidden; }
+}
+@media (max-height: 540px), (max-width: 380px) {
+  .stage-transport { gap: 6px; }
+  .stage-transport > button { width: 36px; height: 36px; }
+  .stage-transport input { width: clamp(48px, 11vw, 84px); }
+  .stage-video-controls .gap-3 { gap: 4px; }
+}
+.stage-simulation .stage-modes { left: 70px; }
+@media (max-width: 380px) {
+  .stage-simulation .stage-modes button { padding-inline: 7px; }
+  .stage-simulation .stage-modes button svg { display: none; }
+}
+/* Keep the original controls in order on a phone. The range endpoints sit
+   on either side of the slider so that four controls fit on a tall phone. */
+@media (max-width: 700px), (max-height: 540px) {
+  .stage-rigs[data-admin="false"] .stage-rig-list {
+    overscroll-behavior: contain;
+    scroll-snap-type: y proximity;
+    scroll-padding-block: 6px;
+  }
+  .stage-rigs[data-admin="false"] .stage-rig-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 6px;
+    align-items: center;
+    scroll-snap-align: start;
+    margin-block: 0 3px;
+  }
+  .stage-rigs[data-admin="false"] .stage-rig-row > div:first-child {
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+    min-width: 0;
+  }
+  .stage-rig-row .stage-rig-limits { font-variant-numeric: tabular-nums; }
+  .stage-rigs[data-admin="false"] .stage-rig-limits { display: contents; }
+  .stage-rigs[data-admin="false"] .stage-rig-row > input[type="range"] {
+    grid-area: 2 / 2;
+    min-width: 0;
+    height: 28px;
+  }
+  .stage-rigs[data-admin="false"] .stage-rig-limits span { max-width: 6em; overflow-wrap: anywhere; }
+  .stage-rigs[data-admin="false"] .stage-rig-limits span:first-child { grid-area: 2 / 1; }
+  .stage-rigs[data-admin="false"] .stage-rig-limits span:last-child { grid-area: 2 / 3; }
+  .stage-rigs[data-admin="false"] .stage-rig-row[data-visible-switch="true"] {
+    grid-template-columns: minmax(0, 1fr) minmax(64px, 35%);
+    min-height: 32px;
+  }
+  .stage-rigs[data-admin="false"] .stage-rig-row[data-visible-switch="true"] > div:first-child { grid-column: 1; }
+}
+/* The open playlist always leaves room for its own close handle and the
+   left tools. A closed playlist cannot receive focus off screen. */
+.stage-playlist { width: min(16rem, calc(100vw - 136px - env(safe-area-inset-left) - env(safe-area-inset-right))); }
+.stage-playlist > button { width: 32px; height: 48px; left: -32px; display: grid; place-items: center; }
+main:has(.stage-drive-link) .stage-playlist { top: 104px; }
+@media (max-width: 600px) {
+  .stage-edit-controls { right: max(10px, env(safe-area-inset-right)); gap: 5px; }
+  .stage-edit-controls > button { min-height: 34px; padding-inline: 9px; }
+  .stage-edit-status {
+    position: absolute; right: 0; top: calc(100% + 6px); white-space: nowrap;
+    pointer-events: none;
+  }
+  .stage-drive-link { top: 84px; right: max(10px, env(safe-area-inset-right)); }
+  main:has(.stage-drive-link) .stage-playlist { top: 122px; }
+  .stage-client [role="dialog"] input, .stage-view-card input { font-size: 16px; }
+  .stage-live { top: 68px; max-width: calc(100vw - 32px); width: max-content; }
+  .stage-live button { flex-shrink: 0; }
+}
+@media (max-height: 540px) {
+  .stage-playlist { bottom: max(12px, env(safe-area-inset-bottom)); }
+  .stage-playlist > div > div:first-child { padding: 8px 12px; }
+}
+.stage-mode-note { width: max-content; max-width: calc(100vw - 24px); pointer-events: none; }
+.stage-mode-note button { pointer-events: auto; flex-shrink: 0; }
+.stage-mode-short { display: none; }
+.stage-measurements { min-width: 180px; max-height: 60dvh; left: calc(72px + env(safe-area-inset-left)); }
+@media (max-width: 900px), (max-height: 540px) {
+  .stage-mode-note > div { font-size: 12px; padding: 4px 8px 4px 14px; gap: 6px; }
+  .stage-mode-note button { width: 28px; height: 28px; }
+  .stage-mode-wide { display: none; }
+  .stage-mode-short { display: inline; }
+  .stage-measurements { padding: 8px 10px; }
+  .stage-measurements button { min-height: 28px; min-width: 28px; }
+  .stage-measurements .stage-measure-help { display: none; }
+}
+@media (max-width: 520px) and (min-height: 541px) {
+  .stage-mode-note { top: max(68px, calc(10px + env(safe-area-inset-top))); }
+  .stage-measurements {
+    top: 114px;
+    max-height: min(220px, calc(45dvh - 114px));
+    left: max(76px, calc(50vw - 90px));
+    translate: none;
+  }
 }

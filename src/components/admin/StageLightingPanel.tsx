@@ -4,23 +4,25 @@ import { useStore, StageLight, StageLightType } from '@/store/useStore';
 import { useState } from 'react';
 
 // --- Presets ---
-const R = [-Math.PI / 2, 0, 0] as [number, number, number]; // Default rotation: pointing down
+// The spot target is local -Y. Area emitters use local -Z.
+const R: StageLight['rotation'] = [-Math.PI / 2, 0, 0];
+const down: StageLight['rotation'] = [0, 0, 0];
 
 const LIGHT_PRESETS: Record<string, StageLight[]> = {
     concert_dark: [
-        { id: 'p_spot1', name: '前方主投射', type: 'spot', position: [0, 10, 5], rotation: R, intensity: 5, color: '#ff9944', enabled: true, castShadow: true, angle: 0.4, penumbra: 0.9, distance: 40 },
-        { id: 'p_spot2', name: '左側色光', type: 'spot', position: [-6, 8, 0], rotation: R, intensity: 3, color: '#4466ff', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.8, distance: 30 },
-        { id: 'p_spot3', name: '右側色光', type: 'spot', position: [6, 8, 0], rotation: R, intensity: 3, color: '#ff4466', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.8, distance: 30 },
+        { id: 'p_spot1', name: '前方主投射', type: 'spot', position: [0, 10, 5], rotation: down, intensity: 5, color: '#ff9944', enabled: true, castShadow: true, angle: 0.4, penumbra: 0.9, distance: 40 },
+        { id: 'p_spot2', name: '左側色光', type: 'spot', position: [-6, 8, 0], rotation: down, intensity: 3, color: '#4466ff', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.8, distance: 30 },
+        { id: 'p_spot3', name: '右側色光', type: 'spot', position: [6, 8, 0], rotation: down, intensity: 3, color: '#ff4466', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.8, distance: 30 },
         { id: 'p_point1', name: '舞台頂光', type: 'point', position: [0, 12, 0], rotation: R, intensity: 1.5, color: '#ffffff', enabled: true, castShadow: false, distance: 25 },
     ],
     three_point: [
-        { id: 'p_key', name: '主燈 Key', type: 'spot', position: [0, 12, 5], rotation: R, intensity: 4, color: '#ffffff', enabled: true, castShadow: true, angle: 0.6, penumbra: 0.8, distance: 30 },
-        { id: 'p_fill', name: '補光 Fill', type: 'spot', position: [8, 8, 8], rotation: R, intensity: 2, color: '#ffeedd', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.8, distance: 25 },
-        { id: 'p_rim', name: '背光 Rim', type: 'spot', position: [-5, 6, -8], rotation: R, intensity: 1.5, color: '#ddeeff', enabled: true, castShadow: false, angle: 0.4, penumbra: 0.8, distance: 20 },
+        { id: 'p_key', name: '主燈 Key', type: 'spot', position: [0, 12, 5], rotation: down, intensity: 4, color: '#ffffff', enabled: true, castShadow: true, angle: 0.6, penumbra: 0.8, distance: 30 },
+        { id: 'p_fill', name: '補光 Fill', type: 'spot', position: [8, 8, 8], rotation: down, intensity: 2, color: '#ffeedd', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.8, distance: 25 },
+        { id: 'p_rim', name: '背光 Rim', type: 'spot', position: [-5, 6, -8], rotation: down, intensity: 1.5, color: '#ddeeff', enabled: true, castShadow: false, angle: 0.4, penumbra: 0.8, distance: 20 },
     ],
     venue: [
-        { id: 'p_vspot1', name: '正面投射 A', type: 'spot', position: [3, 10, 8], rotation: R, intensity: 3, color: '#fff5e6', enabled: true, castShadow: true, angle: 0.5, penumbra: 0.7, distance: 35 },
-        { id: 'p_vspot2', name: '正面投射 B', type: 'spot', position: [-3, 10, 8], rotation: R, intensity: 3, color: '#fff5e6', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.7, distance: 35 },
+        { id: 'p_vspot1', name: '正面投射 A', type: 'spot', position: [3, 10, 8], rotation: down, intensity: 3, color: '#fff5e6', enabled: true, castShadow: true, angle: 0.5, penumbra: 0.7, distance: 35 },
+        { id: 'p_vspot2', name: '正面投射 B', type: 'spot', position: [-3, 10, 8], rotation: down, intensity: 3, color: '#fff5e6', enabled: true, castShadow: false, angle: 0.5, penumbra: 0.7, distance: 35 },
         { id: 'p_strip1', name: 'LED 條燈', type: 'strip', position: [0, 8, -3], rotation: R, intensity: 4, color: '#6688ff', enabled: true, castShadow: false, width: 6, height: 0.1 },
         { id: 'p_rect1', name: '柔光面板', type: 'rect', position: [0, 6, 5], rotation: R, intensity: 2, color: '#ffffff', enabled: true, castShadow: false, width: 3, height: 2 },
     ],
@@ -49,7 +51,7 @@ function createDefaultLight(type: StageLightType, index: number): StageLight {
         id: generateLightId(),
         enabled: true,
         castShadow: type === 'spot',
-        rotation: [-Math.PI / 2, 0, 0] as [number, number, number],
+        rotation: type === 'spot' ? down : R,
         color: '#ffffff',
     };
 
@@ -228,7 +230,7 @@ function StageLightCard({ light }: { light: StageLight }) {
                             <option value="">無 (獨立)</option>
                             {stageObjects.map(obj => (
                                 <option key={obj.id} value={obj.id}>
-                                    {obj.model_path?.split('/').pop()?.replace('.glb', '') || `[${obj.type}] ${obj.id.slice(0, 8)}`}
+                                    {obj.name || obj.model_path?.split('/').pop()?.replace('.glb', '') || `[${obj.type}] ${obj.id.slice(0, 8)}`}
                                 </option>
                             ))}
                         </select>

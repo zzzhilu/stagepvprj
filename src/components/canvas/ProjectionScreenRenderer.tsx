@@ -1,7 +1,9 @@
 import { StageObject, useStore } from '@/store/useStore';
 import * as THREE from 'three';
-import { useMemo, useEffect, useRef, forwardRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useMemo, useEffect, forwardRef } from 'react';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { attachProbe } from '@/lib/probe-material';
+import { useFrame, type ThreeEvent } from '@react-three/fiber';
 
 
 // ═══════════════════════════════════════════════════════════════
@@ -11,45 +13,6 @@ import { useFrame } from '@react-three/fiber';
 // - Custom shader using onBeforeCompile for performance
 // ═══════════════════════════════════════════════════════════════
 
-// Reuse lerp helpers from BoxPrimitiveRenderer
-function calculateLerpSpeed(distance: number): number {
-    const minDuration = 0.5;
-    const maxDuration = 1.5;
-    const duration = Math.min(maxDuration, Math.max(minDuration, distance * 0.1));
-    return 1 / duration;
-}
-
-function computeWorldTransform(
-    object: StageObject,
-    allObjects: StageObject[]
-): { pos: [number, number, number]; rot: [number, number, number]; scale: [number, number, number] } {
-    const inst = object.instances[0] || { pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
-
-    if (!object.parentId) {
-        return { pos: inst.pos, rot: inst.rot, scale: inst.scale };
-    }
-
-    const parent = allObjects.find(o => o.id === object.parentId);
-    if (!parent || !parent.instances[0]) {
-        return { pos: inst.pos, rot: inst.rot, scale: inst.scale };
-    }
-
-    const parentInst = parent.instances[0];
-    const worldPos: [number, number, number] = [
-        parentInst.pos[0] + inst.pos[0],
-        parentInst.pos[1] + inst.pos[1],
-        parentInst.pos[2] + inst.pos[2],
-    ];
-    const worldRot: [number, number, number] = [
-        parentInst.rot[0] + inst.rot[0],
-        parentInst.rot[1] + inst.rot[1],
-        parentInst.rot[2] + inst.rot[2],
-    ];
-    return { pos: worldPos, rot: worldRot, scale: inst.scale };
-}
-
-// ── Vertex Shader Injection ──
-// Adds time-based horizontal wave displacement for projection screen effect
 const vertexShaderPreamble = /* glsl */ `
     uniform float uTime;
     uniform float uNoiseStrength;
@@ -129,7 +92,9 @@ const fragmentShaderMain = /* glsl */ `
  * Creates the frosted transparent material for the projection screen.
  * Uses MeshPhysicalMaterial with onBeforeCompile for animated shader effects.
  */
-function createProjectionScreenMaterial(): THREE.MeshPhysicalMaterial {
+function createProjectionScreenMaterial() {
+    const clock = new THREE.Uniform(0);
+    const curve = new THREE.Uniform(0);
     const material = new THREE.MeshPhysicalMaterial({
         color: new THREE.Color(0xdde4ec),       // Slightly cool white
         roughness: 0.85,                         // Strong frosted surface
@@ -139,16 +104,16 @@ function createProjectionScreenMaterial(): THREE.MeshPhysicalMaterial {
         transmission: 0.4,                       // Light passes through
         thickness: 0.05,                         // Very thin
         ior: 1.1,                                // Subtle refraction
-        side: THREE.DoubleSide,                  // Visible from both sides
+        side: THREE.FrontSide,                   // Geometry includes the back surface.
         depthWrite: false,                       // Proper transparency blending
         envMapIntensity: 0.3,
     });
 
     // Inject custom uniforms & shader chunks
     material.onBeforeCompile = (shader) => {
-        shader.uniforms.uTime = { value: 0 };
+        shader.uniforms.uTime = clock;
         shader.uniforms.uNoiseStrength = { value: 1.0 };
-        shader.uniforms.uCurvature = { value: 0.0 };
+        shader.uniforms.uCurvature = curve;
 
         // Vertex shader
         shader.vertexShader = vertexShaderPreamble + shader.vertexShader;
@@ -164,13 +129,26 @@ function createProjectionScreenMaterial(): THREE.MeshPhysicalMaterial {
             `${fragmentShaderMain}\n#include <dithering_fragment>`
         );
 
-        // Store shader ref for time update
-        (material as any).__shader = shader;
     };
 
-    return material;
+    return Object.assign(material, {
+        updateScreen(time: number, curvature: number) {
+            clock.value = time;
+            curve.value = curvature;
+        },
+    });
 }
 
+// A frosted scrim should remain visible from backstage. Two sets of outward
+// faces in one mesh avoid WebKit's double-sided transmission feedback pass.
+function screenGeometry() {
+    const front = new THREE.PlaneGeometry(1, 1, 32, 24);
+    const back = front.clone().rotateY(Math.PI);
+    const mesh = mergeGeometries([front, back]);
+    front.dispose();
+    back.dispose();
+    return mesh;
+}
 
 /**
  * Renders a projection screen (model_path === '__projection_screen__').
@@ -179,28 +157,11 @@ function createProjectionScreenMaterial(): THREE.MeshPhysicalMaterial {
  */
 export const ProjectionScreenRenderer = forwardRef<THREE.Group, {
     object: StageObject;
-    onClick?: (e: any) => void;
+    onClick?: (e: ThreeEvent<MouseEvent>) => void;
     envMap?: THREE.CubeTexture | THREE.Texture | null;
 }>(({ object, onClick, envMap }, forwardedRef) => {
     const renderMode = useStore((state) => state.renderMode);
-    const stageObjects = useStore((state) => state.stageObjects);
     const perfectRenderEnabled = useStore((state) => state.perfectRenderEnabled);
-
-    const groupRef = useRef<THREE.Group>(null);
-    const currentPos = useRef(new THREE.Vector3());
-    const currentRot = useRef(new THREE.Euler());
-    const isInitialized = useRef(false);
-
-    // Forward ref
-    useEffect(() => {
-        if (forwardedRef) {
-            if (typeof forwardedRef === 'function') {
-                forwardedRef(groupRef.current);
-            } else {
-                forwardedRef.current = groupRef.current;
-            }
-        }
-    }, [forwardedRef]);
 
     // ═══ Base Material — projection screen shader or fallback ═══
     const material = useMemo(() => {
@@ -226,53 +187,13 @@ export const ProjectionScreenRenderer = forwardRef<THREE.Group, {
         }
     }, [renderMode]);
 
-    // World transform
-    const worldTransform = useMemo(
-        () => computeWorldTransform(object, stageObjects),
-        [object, stageObjects]
-    );
+    const screen = useMemo(() => screenGeometry(), []);
+    useEffect(() => () => screen.dispose(), [screen]);
+    useEffect(() => () => material.dispose(), [material]);
 
-    const motion = useMemo(() => {
-        const targetRot = new THREE.Euler(...worldTransform.rot);
-        return { targetPos: new THREE.Vector3(...worldTransform.pos), targetRot,
-            targetQuat: new THREE.Quaternion().setFromEuler(targetRot), currentQuat: new THREE.Quaternion() };
-    }, [worldTransform]);
-
-    // Update time uniform in the shader each frame
-    useFrame((state, delta) => {
-        if (!groupRef.current) return;
-
+    useFrame((state) => {
         // Shader time + curvature update
-        const mat = material as any;
-        if (mat.__shader) {
-            mat.__shader.uniforms.uTime.value = state.clock.elapsedTime;
-            mat.__shader.uniforms.uCurvature.value = object.curvature ?? 0;
-        }
-
-        // -- Smooth position / rotation lerp --
-        const { targetPos, targetRot, targetQuat, currentQuat } = motion;
-
-        if (!isInitialized.current) {
-            currentPos.current.copy(targetPos);
-            currentRot.current.copy(targetRot);
-            groupRef.current.position.copy(targetPos);
-            groupRef.current.rotation.copy(targetRot);
-            isInitialized.current = true;
-            return;
-        }
-
-        const distance = currentPos.current.distanceTo(targetPos);
-        const speed = calculateLerpSpeed(distance);
-        const lerpFactor = Math.min(1, speed * delta * 5);
-
-        currentPos.current.lerp(targetPos, lerpFactor);
-        groupRef.current.position.copy(currentPos.current);
-
-        currentQuat.setFromEuler(currentRot.current);
-        currentQuat.slerp(targetQuat, lerpFactor);
-        groupRef.current.quaternion.copy(currentQuat);
-        currentRot.current.setFromQuaternion(currentQuat);
-        if (distance > .0001 || 1 - Math.abs(currentQuat.dot(targetQuat)) > 1e-10) state.invalidate();
+        if ('updateScreen' in material && typeof material.updateScreen === 'function') material.updateScreen(state.clock.elapsedTime, object.curvature ?? 0);
     });
 
     // Apply envMap
@@ -280,37 +201,16 @@ export const ProjectionScreenRenderer = forwardRef<THREE.Group, {
         if (!material || !envMap || !perfectRenderEnabled) return;
         if (renderMode !== 'beauty') return;
 
-        const mat = material as THREE.MeshPhysicalMaterial;
-        if (mat.envMap !== envMap) {
-            mat.envMap = envMap;
-            mat.envMapIntensity = 0.3;
-            mat.needsUpdate = true;
-        }
+        return attachProbe(material, envMap, .3);
     }, [material, envMap, perfectRenderEnabled, renderMode]);
 
-    // Scale: [width, height, 1 (ignored)]
-    const scaleW = worldTransform.scale[0];
-    const scaleH = worldTransform.scale[1];
-
     return (
-        <group ref={groupRef} onClick={onClick}>
-            {/* 
-                Outer group handles position/rotation from transforms.
-                Scale is applied to this inner group.
-                The plane mesh is offset so its TOP EDGE is at y=0,
-                meaning the pivot is at the top — scaling Y unfolds it downward.
-            */}
-            <group scale={[scaleW, scaleH, 1]}>
-                <mesh
-                    position={[0, -0.5, 0]}  
-                    castShadow={perfectRenderEnabled}
-                    receiveShadow={perfectRenderEnabled}
-                >
-                    {/* Unit plane (1x1), actual size from group scale */}
-                    <planeGeometry args={[1, 1, 64, 64]} />
-                    <primitive object={material} attach="material" />
-                </mesh>
-            </group>
+        <group ref={forwardedRef} onClick={onClick}>
+            {/* A unit plane hangs from its top edge. The shared pose supplies scale. */}
+            <mesh position={[0, -0.5, 0]} castShadow={perfectRenderEnabled} receiveShadow={perfectRenderEnabled}>
+                <primitive object={screen} attach="geometry" />
+                <primitive object={material} attach="material" />
+            </mesh>
         </group>
     );
 });

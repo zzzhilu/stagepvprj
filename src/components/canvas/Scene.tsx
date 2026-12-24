@@ -4,7 +4,7 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { Preload } from '@react-three/drei';
 import { LedFieldProvider } from './LedFieldProvider';
 import { SceneGraph } from './SceneGraph';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { setCanvasRef } from '@/components/client/VideoControls';
 import { isMobileDevice } from '@/lib/device';
@@ -18,7 +18,6 @@ function LoadingFallback() {
     );
 }
 
-// Component to capture canvas reference
 // [效能重構配套] 3D 端不再訂閱 rigValues(改 useFrame getState 讀取以避免全場 re-render),
 // 此元件專責:rigValues 變化時 invalidate,確保 demand frameloop 下拖機關滑桿畫面即時更新。
 // 精簡模式 60fps 鎖幀:frameloop 維持 demand,由此驅動器以固定 60Hz invalidate——
@@ -37,10 +36,12 @@ function LiteModeDriver({ active }: { active: boolean }) {
 function RigInvalidator() {
     const invalidate = useThree((state) => state.invalidate);
     useEffect(() => {
-        let prev = useStore.getState().rigValues;
-        return useStore.subscribe((state) => {
-            if (state.rigValues !== prev) {
-                prev = state.rigValues;
+        return useStore.subscribe((state, prev) => {
+            if (state.perfectRenderEnabled !== prev.perfectRenderEnabled || state.activeViewId !== prev.activeViewId ||
+                state.stageLights !== prev.stageLights || state.rigValues !== prev.rigValues || state.rigs !== prev.rigs || state.cues !== prev.cues ||
+                state.activeContentId !== prev.activeContentId || state.contentTextures !== prev.contentTextures ||
+                state.gdriveVideos !== prev.gdriveVideos || state.r2Videos !== prev.r2Videos ||
+                (!state.videoPlaying && state.videoCurrentTime !== prev.videoCurrentTime)) {
                 invalidate();
             }
         });
@@ -49,32 +50,18 @@ function RigInvalidator() {
 }
 
 function CanvasRefCapture() {
-    const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
+    const canvas = useThree(s => s.gl.domElement);
     useEffect(() => {
-        // Find the canvas element after mount
-        const findCanvas = () => {
-            const canvas = document.querySelector('canvas');
-            if (canvas) {
-                canvasRef.current = canvas;
-                setCanvasRef(canvas);
-            }
-        };
-
-        // Small delay to ensure canvas is mounted
-        const timer = setTimeout(findCanvas, 100);
-
-        return () => {
-            clearTimeout(timer);
-            setCanvasRef(null);
-        };
-    }, []);
+        setCanvasRef(canvas);
+        return () => setCanvasRef(null);
+    }, [canvas]);
 
     return null;
 }
 
 export default function Scene() {
-    // Dynamic frameloop: 'always' when video is playing, recording, Gimzo, or Perfect Render
+    // Static frames sleep in every render mode. Video, live capture and
+    // time-based effects own a continuous loop only while active.
     const videoPlaying = useStore((state) => state.videoPlaying);
     const contentTextures = useStore((state) => state.contentTextures);
     const activeContentId = useStore((state) => state.activeContentId);
@@ -82,7 +69,6 @@ export default function Scene() {
     const gdriveVideos = useStore((state) => state.gdriveVideos);
     const isRecordingMode = useStore((state) => state.isRecordingMode);
     const gizmoEnabled = useStore((state) => state.gizmoEnabled);
-    const perfectRenderEnabled = useStore((state) => state.perfectRenderEnabled);
     const cameraStreamActive = useStore((state) => state.cameraStreamActive);
     const paperFigureMode = useStore((state) => state.paperFigureMode);
     const walkMode = useStore((state) => state.walkMode);
@@ -96,18 +82,19 @@ export default function Scene() {
         : null;
     const activeR2Video = activeContentId ? r2Videos?.find(v => v.id === activeContentId) : null;
     const activeGDriveVideo = activeContentId ? gdriveVideos?.find(v => v.id === activeContentId) : null;
-    const isVideoActive =
-        activeContent?.type === 'video' ||
-        activeContent?.type === 'r2_video' ||
-        !!activeR2Video ||
-        !!activeGDriveVideo;
+    const isVideoActive = activeContent
+        ? activeContent.type === 'video' || activeContent.type === 'r2_video'
+        : !!activeR2Video || !!activeGDriveVideo;
 
-    // Use 'always' frameloop when video is playing, recording, Gizmo, Perfect Render, walk mode, or paper figures exist
     const liteMode = useStore((state) => state.liteMode);
     const animatedScreen = useStore(s => s.stageObjects.some(o => o.model_path === '__projection_screen__' &&
         (!s.liteMode || s.liteModeKeepIds.includes(o.id))));
-    const live = (liteMode && animatedScreen) || (isVideoActive && videoPlaying) || activeContent?.type === 'gif' || cameraStreamActive ||
-        isRecordingMode || gizmoEnabled || perfectRenderEnabled || paperFigureMode || walkMode;
+    // Modern video/camera sources wake this canvas once per decoded frame.
+    // Legacy decoders still need the manager's render-loop texture update.
+    const manualVideo = typeof HTMLVideoElement === 'undefined' ||
+        !('requestVideoFrameCallback' in HTMLVideoElement.prototype);
+    const live = animatedScreen || (manualVideo && ((isVideoActive && videoPlaying) || cameraStreamActive)) ||
+        isRecordingMode || gizmoEnabled || paperFigureMode || walkMode;
     const frameloop = !liteMode && live ? 'always' : 'demand';
 
     // 行動裝置畫質降載開關:只在「手機/平板」生效,桌機維持完整畫質。
@@ -123,7 +110,9 @@ export default function Scene() {
                 preserveDrawingBuffer: true, // 截圖(ClientToolbar)依賴此 buffer,必須恆開,勿條件化
                 alpha: false,
             }}
-            dpr={perfectRenderEnabled ? [2, 2] : (isMobile ? [1, 1.5] : [1, 2])}
+            // Keep backing resolution stable across mode switches. Resizing
+            // mid-switch can leave the WebKit compositor with a black surface.
+            dpr={isMobile ? [1, 1.5] : [1, 2]}
             camera={{ position: [0, 5, 10], fov: 50 }}
             style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
             shadows="soft"
@@ -132,7 +121,7 @@ export default function Scene() {
             <color attach="background" args={['#000']} />
 
             <Suspense fallback={<LoadingFallback />}>
-                <LedFieldProvider><SceneGraph /></LedFieldProvider>
+                <LedFieldProvider><SceneGraph mobile={isMobile} /></LedFieldProvider>
                 <RigInvalidator />
                 <LiteModeDriver active={live} />
             </Suspense>

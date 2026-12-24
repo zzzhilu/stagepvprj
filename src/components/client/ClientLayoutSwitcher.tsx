@@ -29,11 +29,11 @@ export function ClientLayoutSwitcher() {
         : (ledLayouts.find(l => l.id === effectiveId)?.name ?? '排列');
 
     return (
-        <div className="absolute top-4 left-[72px] z-40 pointer-events-auto">
+        <div data-ui-element className="stage-layout-switcher absolute top-4 left-[72px] z-[52] pointer-events-auto">
             <div className="flex items-center gap-2">
                 {/* Icon 按鈕 */}
                 <button
-                    onClick={() => setExpanded(!expanded)}
+                    aria-label={`切換 LED 排列，目前為${currentName}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
                     title="切換 LED 排列(僅預覽,不影響存檔)"
                     className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 backdrop-blur-md ${expanded ? 'bg-violet-600' : 'bg-black/60 hover:bg-violet-600'}`}
                 >
@@ -44,7 +44,7 @@ export function ClientLayoutSwitcher() {
 
                 {/* 展開列 */}
                 {expanded && (
-                    <div className="flex items-center gap-1.5 bg-black/60 backdrop-blur-md rounded-full px-2 py-1.5 animate-fade-in">
+                    <div className="stage-layout-options flex items-center gap-1.5 bg-black/60 backdrop-blur-md rounded-full px-2 py-1.5 animate-fade-in">
                         <button
                             onClick={() => setClientLayoutOverride(undefined)}
                             className={`px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap ${clientLayoutOverride === undefined ? 'bg-violet-600 text-white' : 'text-gray-300 hover:bg-white/10'}`}

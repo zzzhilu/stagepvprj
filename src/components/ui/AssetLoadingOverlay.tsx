@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useProgress } from '@react-three/drei';
 import { useStore } from '@/store/useStore';
 
@@ -22,12 +22,25 @@ export function AssetLoadingOverlay({
     dataReady: boolean;
     projectName?: string;
 }) {
-    const { active, progress, loaded, total, item } = useProgress();
-    const firstFrameRendered = useStore((s) => s.firstFrameRendered);
-
-    // 是否曾有任何 loader 活動(區分「載入完成」與「根本沒有資產要載」)
+    const [gone, setGone] = useState(false);
     const [everActive, setEverActive] = useState(false);
-    useEffect(() => { if (active) setEverActive(true); }, [active]);
+    const [{ active, progress, loaded, total, item }, setProgress] = useState(useProgress.getState);
+    useEffect(() => {
+        if (gone) return;
+        let frame = 0;
+        const schedule = () => {
+            if (!frame) frame = requestAnimationFrame(() => {
+                frame = 0;
+                const current = useProgress.getState();
+                if (current.active) setEverActive(true);
+                setProgress(current);
+            });
+        };
+        const unsubscribe = useProgress.subscribe(schedule);
+        schedule();
+        return () => { unsubscribe(); cancelAnimationFrame(frame); };
+    }, [gone]);
+    const firstFrameRendered = useStore((s) => s.firstFrameRendered);
 
     // 空場景 / 全快取命中的保險絲:資料就緒後 2 秒內沒有任何 loader 活動就放行
     const [graceTimedOut, setGraceTimedOut] = useState(false);
@@ -38,7 +51,6 @@ export function AssetLoadingOverlay({
     }, [dataReady]);
 
     // 最短顯示時間,避免快取命中時 overlay 一閃而過
-    const mountTimeRef = useRef(Date.now());
     const [minTimePassed, setMinTimePassed] = useState(false);
     useEffect(() => {
         const t = setTimeout(() => setMinTimePassed(true), 600);
@@ -49,15 +61,13 @@ export function AssetLoadingOverlay({
     // 讓 useProgress 的 active 一直為 true、progress 卡在 ~99% → 整個 loading 鎖死在 98%。
     // 兩道保險:① 資料就緒後進度爬到 ≥90% 但停滯 4 秒 → 放行;② 資料就緒後總計 15 秒硬上限 → 放行。
     const [forceReady, setForceReady] = useState(false);
-    const progressRef = useRef(0);
-    progressRef.current = progress;
     useEffect(() => {
         if (!dataReady) return;
         // ① 停滯偵測:每秒檢查,進度高位且 3 次無變化即放行
         let stalls = 0;
         let lastP = -1;
         const stallTimer = setInterval(() => {
-            const p = progressRef.current;
+            const p = useProgress.getState().progress;
             if (p >= 90 && Math.abs(p - lastP) < 0.5) {
                 stalls += 1;
                 if (stalls >= 3) { setForceReady(true); clearInterval(stallTimer); }
@@ -92,11 +102,9 @@ export function AssetLoadingOverlay({
         );
 
     // 淡出 → 卸載
-    const [fading, setFading] = useState(false);
-    const [gone, setGone] = useState(false);
+    const fading = ready;
     useEffect(() => {
         if (!ready || gone) return;
-        setFading(true);
         const t = setTimeout(() => setGone(true), 500);
         return () => clearTimeout(t);
     }, [ready, gone]);
@@ -108,7 +116,7 @@ export function AssetLoadingOverlay({
     if (ready) {
         displayPct = 100;
     } else if (!dataReady) {
-        displayPct = Math.min(8, (Date.now() - mountTimeRef.current) / 150); // 緩慢爬升示意
+        displayPct = Math.min(8, tick * 350 / 150); // 緩慢爬升示意
     } else if (everActive) {
         displayPct = 8 + (progress / 100) * 90;
     } else {
@@ -117,9 +125,8 @@ export function AssetLoadingOverlay({
     const pct = Math.round(displayPct);
 
     // 目前載入項目:去掉路徑、時間戳與 query string
-    const itemLabel = item
-        ? decodeURIComponent(item).split('/').pop()?.split('?')[0]?.replace(/^\d{10,}_/, '') ?? ''
-        : '';
+    let itemLabel = item?.split('?')[0].split('/').pop()?.replace(/^\d{10,}_/, '') ?? '';
+    try { itemLabel = decodeURIComponent(itemLabel); } catch { /* A literal percent in an asset name. */ }
 
     const statusText = !dataReady
         ? `載入專案資料${dots}`

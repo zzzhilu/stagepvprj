@@ -2,6 +2,8 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
+import { useStageCapture } from '@/hooks/useStageCapture';
+import { getCanvasRef } from './VideoControls';
 import { TouchJoystick } from './TouchJoystick';
 import { MeasurementPanel } from './MeasurementOverlay';
 
@@ -17,13 +19,14 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
     const setDrawingMode = useStore(s => s.setDrawingMode);
     const showScreenshotToast = useStore(s => s.showScreenshotToast);
     const screenshotToast = useStore(s => s.screenshotToast);
+    const [downloaded, setDownloaded] = useState(false);
+    const capturing = useRef(false);
     const paperFigureMode = useStore(s => s.paperFigureMode);
     const setPaperFigureMode = useStore(s => s.setPaperFigureMode);
     const paperFigures = useStore(s => s.paperFigures);
     const clearAllPaperFigures = useStore(s => s.clearAllPaperFigures);
     const perfectRenderEnabled = useStore(s => s.perfectRenderEnabled);
-    const setPerfectRenderEnabled = useStore(s => s.setPerfectRenderEnabled);
-    const setBloomIntensity = useStore(s => s.setBloomIntensity);
+    const savedBloom = useRef<number | null>(null);
     const walkMode = useStore(s => s.walkMode);
     const liteMode = useStore(s => s.liteMode);
     const setLiteMode = useStore(s => s.setLiteMode);
@@ -32,10 +35,9 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
     const setMeasureMode = useStore(s => s.setMeasureMode);
 
     // Camera stream state [NEW]
-    const cameraStreamActive = useStore(s => s.cameraStreamActive);
-    const setCameraStreamActive = useStore(s => s.setCameraStreamActive);
-    const setCameraStreamDeviceId = useStore(s => s.setCameraStreamDeviceId);
-    const setCameraStreamMode = useStore(s => s.setCameraStreamMode);
+    const { active: cameraStreamActive, open: showCameraPanel, devices: cameraDevices,
+        pending, message: captureMessage, toggle: handleCameraButtonClick,
+        close: closeCapture, stop: stopCapture, list, select } = useStageCapture();
     const cameraStreamMode = useStore(s => s.cameraStreamMode);
     const screenCropRatio = useStore(s => s.screenCropRatio);
     const screenCropOverride = useStore(s => s.screenCropOverride);
@@ -45,8 +47,6 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
     const effectiveCrop = screenCropOverride !== null ? screenCropOverride : screenCropRatio;
     const applyCrop = (r: number) => { if (isAdmin) setScreenCropRatio(r); else setScreenCropOverride(r); };
     const cameraStreamError = useStore(s => s.cameraStreamError);
-    const [showCameraPanel, setShowCameraPanel] = useState(false);
-    const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
     const cameraPanelRef = useRef<HTMLDivElement>(null);
 
     // Detect touch device (mobile/tablet) — robust multi-signal detection
@@ -83,137 +83,66 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
         };
     }, [setIsMobile]);
 
-    // Camera device enumeration [NEW]
-    const enumerateCameraDevices = useCallback(async () => {
-        try {
-            // Request initial permission to access device labels
-            const tempStream = await navigator.mediaDevices.getUserMedia({ video: true });
-            tempStream.getTracks().forEach(t => t.stop());
-
-            const devices = await navigator.mediaDevices.enumerateDevices();
-            const videoDevices = devices.filter(d => d.kind === 'videoinput');
-            setCameraDevices(videoDevices);
-        } catch (err) {
-            console.error('Failed to enumerate camera devices:', err);
-            setCameraDevices([]);
-        }
-    }, []);
-
-    const handleCameraButtonClick = useCallback(async () => {
-        if (cameraStreamActive) {
-            // Turn off camera
-            setCameraStreamActive(false);
-            setCameraStreamDeviceId(null);
-            setShowCameraPanel(false);
-            return;
-        }
-        // Enumerate and show panel
-        await enumerateCameraDevices();
-        setShowCameraPanel(prev => !prev);
-    }, [cameraStreamActive, setCameraStreamActive, setCameraStreamDeviceId, enumerateCameraDevices]);
-
-    const selectCameraDevice = useCallback((deviceId: string) => {
-        setCameraStreamMode('webcam');
-        setCameraStreamDeviceId(deviceId);
-        setCameraStreamActive(true);
-        setShowCameraPanel(false);
-    }, [setCameraStreamMode, setCameraStreamDeviceId, setCameraStreamActive]);
-
-    // 螢幕/視窗擷取(方案 A):不受 webcam 解析度限制,適合抓 NDI 預覽視窗
-    const selectScreenCapture = useCallback(() => {
-        setCameraStreamMode('screen');
-        setCameraStreamDeviceId('__screen__'); // 佔位,screen 模式不實際使用
-        setCameraStreamActive(true);
-        setShowCameraPanel(false);
-    }, [setCameraStreamMode, setCameraStreamDeviceId, setCameraStreamActive]);
-
     // Close camera panel on outside click
     useEffect(() => {
         if (!showCameraPanel) return;
         const handleClick = (e: MouseEvent) => {
             if (cameraPanelRef.current && !cameraPanelRef.current.contains(e.target as Node)) {
-                setShowCameraPanel(false);
+                closeCapture();
             }
         };
         document.addEventListener('mousedown', handleClick);
         return () => document.removeEventListener('mousedown', handleClick);
-    }, [showCameraPanel]);
+    }, [showCameraPanel, closeCapture]);
 
     const takeScreenshot = useCallback(async () => {
+        if (capturing.current) return;
+        capturing.current = true;
+        const composite = document.createElement('canvas');
         try {
-            // 1. Hide all UI elements
-            const uiElements = document.querySelectorAll('[data-ui-element]');
-            uiElements.forEach(el => (el as HTMLElement).style.visibility = 'hidden');
-
-            // Wait two frames for UI to hide and renderer to flush
-            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-
-            // 2. Get the Three.js canvas
-            const threeCanvas = document.querySelector('canvas') as HTMLCanvasElement;
-            if (!threeCanvas) {
-                throw new Error('Canvas not found');
+            // UI lives in the DOM, not the two canvases. Capture exactly the
+            // frame the user tapped, without hiding controls or waiting for rAF.
+            const stage = getCanvasRef();
+            if (!stage || !stage.width || !stage.height) throw new Error('舞台尚未就緒');
+            composite.width = stage.width;
+            composite.height = stage.height;
+            const ctx = composite.getContext('2d');
+            if (!ctx) throw new Error('無法建立截圖畫布');
+            ctx.drawImage(stage, 0, 0);
+            const sketch = document.getElementById('drawing-canvas');
+            if (sketch instanceof HTMLCanvasElement && sketch.width && sketch.height) {
+                ctx.drawImage(sketch, 0, 0, composite.width, composite.height);
             }
-
-            // 3. Create composite canvas
-            const compositeCanvas = document.createElement('canvas');
-            compositeCanvas.width = threeCanvas.width;
-            compositeCanvas.height = threeCanvas.height;
-            const ctx = compositeCanvas.getContext('2d')!;
-
-            // Draw 3D scene
-            ctx.drawImage(threeCanvas, 0, 0);
-
-            // 4. If drawing layer exists, composite it on top
-            const drawingCanvas = document.getElementById('drawing-canvas') as HTMLCanvasElement;
-            if (drawingCanvas && drawingCanvas.width > 0) {
-                ctx.drawImage(drawingCanvas, 0, 0, compositeCanvas.width, compositeCanvas.height);
-            }
-
-            // 5. Copy to clipboard with fallbacks
-            const blob = await new Promise<Blob>((resolve, reject) => {
-                compositeCanvas.toBlob(b => {
-                    if (b) resolve(b);
-                    else reject(new Error('Failed to create blob'));
-                }, 'image/png');
+            const png = new Promise<Blob>((resolve, reject) => {
+                composite.toBlob(b => b ? resolve(b) : reject(new Error('無法產生 PNG')), 'image/png');
             });
-
             let copied = false;
-
-            // Method 1: Modern Clipboard API (requires secure context)
             if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
                 try {
-                    await navigator.clipboard.write([
-                        new ClipboardItem({ 'image/png': blob })
-                    ]);
+                    // WebKit needs write() in the original gesture. Give the item
+                    // a promise so PNG encoding can finish asynchronously.
+                    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
                     copied = true;
-                } catch (clipErr) {
-                    console.warn('ClipboardItem write failed, trying fallback:', clipErr);
-                }
+                } catch { /* A denied clipboard or older browser still gets a file. */ }
             }
-
-            // Method 2: Fallback — download as file
             if (!copied) {
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `stagepv_screenshot_${Date.now()}.png`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
-                copied = true; // Treat download as success
+                const url = URL.createObjectURL(await png);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `stagepv_screenshot_${Date.now()}.png`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
             }
-
-            // 6. Show toast
+            setDownloaded(!copied);
             showScreenshotToast();
-
         } catch (error) {
             console.error('Screenshot failed:', error);
-            alert('截圖失敗：' + (error as Error).message);
+            alert('截圖失敗，' + (error as Error).message);
         } finally {
-            // 7. Restore UI
-            const uiElements = document.querySelectorAll('[data-ui-element]');
-            uiElements.forEach(el => (el as HTMLElement).style.visibility = '');
+            composite.width = composite.height = 0;
+            capturing.current = false;
         }
     }, [showScreenshotToast]);
 
@@ -222,11 +151,13 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
             {/* Sidebar */}
             <div
                 data-ui-element
-                className={`fixed left-0 top-1/2 -translate-y-1/2 z-40 flex items-center transition-transform duration-300 ${expanded ? 'translate-x-0' : '-translate-x-[52px]'
+                data-expanded={expanded}
+                style={{ zIndex: drawingMode ? 65 : 51, pointerEvents: expanded ? 'auto' : 'none' }}
+                className={`stage-tools fixed left-0 top-1/2 -translate-y-1/2 flex items-center transition-transform duration-300 ${expanded ? 'translate-x-0' : '-translate-x-[52px]'
                     }`}
             >
                 {/* Tool buttons */}
-                <div className="bg-black/60 backdrop-blur-md rounded-r-xl border border-white/10 border-l-0 py-3 px-2 flex flex-col gap-2 shadow-2xl">
+                <div inert={!expanded} className="stage-tool-buttons bg-black/60 backdrop-blur-md rounded-r-xl border border-white/10 border-l-0 py-3 px-2 flex flex-col gap-2 shadow-2xl">
                     {/* Walk Mode Toggle */}
                     <button
                         onClick={() => setWalkMode(!walkMode)}
@@ -296,7 +227,7 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
 
                         {/* Device selection panel */}
                         {showCameraPanel && (
-                            <div className="absolute left-full ml-3 top-1/2 -translate-y-1/2 bg-black/80 backdrop-blur-xl rounded-xl border border-white/15 shadow-2xl min-w-[240px] z-50 overflow-hidden">
+                            <div className="stage-camera-menu absolute left-full ml-3 top-1/2 -translate-y-1/2 bg-black/80 backdrop-blur-xl rounded-xl border border-white/15 shadow-2xl min-w-[240px] z-50 overflow-hidden">
                                 <div className="px-3 py-2 border-b border-white/10 flex items-center gap-2">
                                     <svg className="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8}>
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
@@ -304,24 +235,29 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
                                     <span className="text-white/70 text-xs font-medium">選擇攝影機訊號</span>
                                 </div>
                                 <button
-                                    onClick={selectScreenCapture}
+                                    disabled={pending || !navigator.mediaDevices?.getDisplayMedia}
+                                    onClick={() => select()}
                                     className="w-full text-left px-3 py-2.5 text-cyan-300 text-xs hover:bg-cyan-500/10 transition-colors flex items-center gap-2 border-b border-white/10"
                                 >
                                     <span className="w-5 h-5 rounded bg-cyan-500/20 flex items-center justify-center shrink-0">
                                         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><rect x="3" y="4" width="18" height="12" rx="1" /><path d="M8 20h8M12 16v4" /></svg>
                                     </span>
-                                    <span>螢幕 / 視窗擷取(完整比例,適合 NDI)</span>
+                                    <span>{typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+                                        ? '螢幕 / 視窗擷取(完整比例,適合 NDI)' : '目前瀏覽器不支援螢幕擷取'}</span>
                                 </button>
+                                {captureMessage && <div role="status" className="px-3 pt-2 text-amber-200 text-xs">{captureMessage}</div>}
                                 {cameraDevices.length === 0 ? (
-                                    <div className="px-3 py-4 text-white/40 text-xs text-center">
-                                        未偵測到攝影機裝置(仍可用上方螢幕擷取)
-                                    </div>
+                                    <button type="button" disabled={pending || !navigator.mediaDevices?.getUserMedia}
+                                        onClick={() => list(true)}
+                                        className="w-full px-3 py-3 text-white/80 text-xs text-left hover:bg-white/10">
+                                        {pending ? '等待授權…' : '允許並列出攝影機'}
+                                    </button>
                                 ) : (
                                     <div className="max-h-[200px] overflow-y-auto">
                                         {cameraDevices.map((device, idx) => (
                                             <button
                                                 key={device.deviceId}
-                                                onClick={() => selectCameraDevice(device.deviceId)}
+                                                disabled={pending} onClick={() => select(device.deviceId)}
                                                 className="w-full text-left px-3 py-2.5 text-white/80 text-xs hover:bg-white/10 transition-colors flex items-center gap-2 border-b border-white/5 last:border-b-0"
                                             >
                                                 <span className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center text-[10px] font-bold text-white/50 shrink-0">
@@ -397,8 +333,9 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
                     <button
                         onClick={() => {
                             const next = !perfectRenderEnabled;
-                            setPerfectRenderEnabled(next);
-                            setBloomIntensity(next ? 0.5 : 0);
+                            if (!next) savedBloom.current = useStore.getState().bloomIntensity;
+                            const bloom = next ? (savedBloom.current ?? (useStore.getState().bloomIntensity || 0.5)) : 0;
+                            useStore.setState({ perfectRenderEnabled: next, bloomIntensity: bloom });
                         }}
                         className={`group w-10 h-10 rounded-lg flex items-center justify-center transition-all active:scale-90 ${perfectRenderEnabled
                             ? 'bg-amber-500/30 ring-1 ring-amber-400/50 shadow-lg shadow-amber-500/20'
@@ -428,7 +365,10 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
 
                 {/* Expand/Collapse Tab */}
                 <button
-                    onClick={() => setExpanded(!expanded)}
+                    style={{ pointerEvents: 'auto' }}
+                    aria-label={expanded ? '收合工具列' : '展開工具列'}
+                    aria-expanded={expanded}
+                    onClick={() => { setExpanded(!expanded); closeCapture(); }}
                     className="bg-black/50 backdrop-blur-md rounded-r-lg border border-white/10 border-l-0 w-5 h-12 flex items-center justify-center hover:bg-white/10 transition-all"
                 >
                     <svg
@@ -453,13 +393,13 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
             {/* Screenshot Toast */}
             {screenshotToast && (
                 <div
-                    className="fixed top-8 left-1/2 -translate-x-1/2 z-[9999] animate-fade-in-down"
+                    role="status" className="fixed top-8 left-1/2 -translate-x-1/2 z-[9999] animate-fade-in-down whitespace-nowrap pointer-events-none"
                 >
                     <div className="bg-emerald-500/90 backdrop-blur-md text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-2 font-medium">
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                         </svg>
-                        已截圖到剪貼簿
+                        {downloaded ? '已下載 PNG 截圖' : '已截圖到剪貼簿'}
                     </div>
                 </div>
             )}
@@ -468,12 +408,12 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
             {walkMode && (
                 <div
                     data-ui-element
-                    className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-down pointer-events-auto"
+                    className="stage-mode-note fixed top-4 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-down pointer-events-auto"
                 >
                     <div className="bg-white/10 backdrop-blur-sm text-white/50 px-4 py-1.5 rounded-full flex items-center gap-2 text-xs border border-white/5">
                         <span>漫遊模式</span>
                         {!isTouchDevice && (
-                            <span className="text-white/30">WASD移動 · 按住滑鼠旋轉 · 中鍵/右鍵退出</span>
+                            <span className="stage-mode-wide text-white/60">WASD移動 · 按住滑鼠旋轉 · 中鍵/右鍵退出</span>
                         )}
                         <button
                             onClick={() => setWalkMode(false)}
@@ -492,7 +432,7 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
             {paperFigureMode && (
                 <div
                     data-ui-element
-                    className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-down"
+                    className="stage-mode-note fixed top-4 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-down"
                 >
                     <div className="bg-amber-500/90 backdrop-blur-md text-white px-5 py-2.5 rounded-full shadow-2xl flex items-center gap-3 font-medium border border-amber-400/50">
                         <div className="flex items-center gap-2">
@@ -500,8 +440,9 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
                                 <circle cx="12" cy="4.5" r="2.5" />
                                 <path d="M15 8H9a1 1 0 00-1 1v5h2v8h4v-8h2V9a1 1 0 00-1-1z" />
                             </svg>
-                            <span className="text-sm">紙片小人模式啟動中</span>
-                            <span className="text-amber-200/80 text-xs">（點擊場景放置小人）</span>
+                            <span className="stage-mode-short">點舞台放置紙片小人</span>
+                            <span className="stage-mode-wide text-sm">紙片小人模式啟動中</span>
+                            <span className="stage-mode-wide text-amber-100 text-xs">（點擊場景放置小人）</span>
                         </div>
                         <button
                             onClick={() => setPaperFigureMode(false)}
@@ -523,15 +464,16 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
             {measureMode && (
                 <div
                     data-ui-element
-                    className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-down pointer-events-auto"
+                    className="stage-mode-note fixed top-4 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-down pointer-events-auto"
                 >
                     <div className="bg-emerald-500/90 backdrop-blur-md text-white px-5 py-2.5 rounded-full shadow-2xl flex items-center gap-3 font-medium border border-emerald-400/50">
                         <div className="flex items-center gap-2">
                             <svg className="w-5 h-5 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M3 21L21 3M3 21l4-1 1-3M21 3l-4 1-1 3" />
                             </svg>
-                            <span className="text-sm">測量模式啟動中</span>
-                            <span className="text-emerald-200/80 text-xs">（點擊模型表面放置測量點）</span>
+                            <span className="stage-mode-short">點模型上兩個位置測距</span>
+                            <span className="stage-mode-wide text-sm">測量模式啟動中</span>
+                            <span className="stage-mode-wide text-emerald-100 text-xs">（點擊模型表面放置測量點）</span>
                         </div>
                         <button
                             onClick={() => setMeasureMode(false)}
@@ -558,7 +500,7 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
                             <span className="text-xs font-mono text-cyan-300">{(effectiveCrop * 100).toFixed(1)}%</span>
                         </div>
                         <input
-                            type="range" min={0.1} max={1} step={0.005}
+                            type="range" aria-label="螢幕擷取保留比例" min={0.1} max={1} step={0.005}
                             value={effectiveCrop}
                             onChange={(e) => applyCrop(parseFloat(e.target.value))}
                             className="w-full accent-cyan-400"
@@ -589,10 +531,7 @@ export function ClientToolbar({ projectId, isAdmin = false }: ClientToolbarProps
                         </span>
                         <span className="text-xs font-medium text-cyan-300">LIVE</span>
                         <button
-                            onClick={() => {
-                                setCameraStreamActive(false);
-                                setCameraStreamDeviceId(null);
-                            }}
+                            onClick={stopCapture}
                             className="ml-1 w-5 h-5 rounded-full bg-white/10 hover:bg-red-500/30 flex items-center justify-center transition-colors"
                             title="停止串流"
                         >

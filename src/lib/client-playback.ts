@@ -1,43 +1,72 @@
-import { useStore } from '@/store/useStore';
+import { cancelRigAnimation, useStore, type ContentTexture, type GDriveVideo, type R2Video } from '@/store/useStore';
 import { resolveGDriveUrl } from './gdrive-direct';
+import { firstTimeline } from './stage-timeline';
+import { stageSessionId } from './stage-project';
 
-/**
- * 播放一支 GDrive 影片(客戶端共用路徑)。
- * 抽自 ClientPlaylistSidebar 的 handleVideoSelect —— 播放列表點選與
- * 直播跟隨(LiveSync)共用同一函數,避免兩份邏輯漂移。
- */
-export async function playGDriveVideo(video: {
-    id: string;
-    filename: string;
-    driveFileId: string;
-    cueId?: string;
-    timelineCues?: unknown[];
-}, opts?: { autoPlay?: boolean }) {
-    const isImage = /\.(png|jpe?g|webp|gif)$/i.test(video.filename);
+export type StageMedia = R2Video | GDriveVideo;
+type Options = { autoPlay?: boolean; keepLibrary?: boolean; cueId?: string | null; current?: () => boolean };
+let request = 0;
+export function cancelMediaRequest() { request++; }
 
-    let filePath: string;
-    try {
-        filePath = await resolveGDriveUrl(video.driveFileId);
-    } catch {
-        filePath = `/api/drive/stream/${video.driveFileId}`;
-    }
-
-    const st = useStore.getState();
-    st.setContentTextures([{
+export function mediaTexture(video: StageMedia, url: string, original?: ContentTexture): ContentTexture {
+    const path = [video.filename, url.split(/[?#]/,1)[0]];
+    const gif = path.some(s => /\.gif$/i.test(s));
+    const image = path.some(s => /\.(png|jpe?g|webp|bmp|svg)$/i.test(s));
+    return {
+        ...original,
         id: video.id,
         name: video.filename,
-        file_path: filePath,
-        type: (isImage ? 'image' : 'r2_video') as 'image' | 'r2_video',
-        // 缺這行會讓 VideoTimelineController 讀不到 cue,時間軸功能失效
-        timelineCues: video.timelineCues,
-    } as never]);
-    st.setActiveContent(video.id);
-    if (!isImage && opts?.autoPlay !== false) st.setVideoPlaying(true);
+        file_path: url,
+        type: gif ? 'gif' : image ? 'image' : 'r2_video',
+        timelineCues: firstTimeline(video.timelineCues, original?.timelineCues),
+    };
+}
 
-    // Cue 優先級:時間軸 cues > 單一 cue(有時間軸則交給 VideoTimelineController,避免打架)
-    const hasTimeline = Array.isArray(video.timelineCues) && video.timelineCues.length > 0;
-    if (video.cueId && !hasTimeline) {
-        setTimeout(() => useStore.getState().applyCue(video.cueId!), 100);
-    }
+export function hasMediaTimeline(texture: ContentTexture | undefined) {
+    if (!texture || (texture.type !== 'video' && texture.type !== 'r2_video')) return false;
+    const { cues, r2Videos, gdriveVideos } = useStore.getState();
+    const markers = firstTimeline(texture.timelineCues,
+        r2Videos.find(v => v.id === texture.id)?.timelineCues,
+        gdriveVideos.find(v => v.id === texture.id)?.timelineCues);
+    return !!markers?.some(m => Number.isFinite(m.time) && cues.some(c => c.id === m.cueId));
+}
+
+// One ordering rule for the playlist, shared link, live follow and the editor.
+// Never queue a delayed Cue that could land after the next video was selected.
+function activate(video: StageMedia, url: string, options: Options) {
+    const state = useStore.getState();
+    const original = state.contentTextures.find(t => t.id === video.id);
+    const texture = mediaTexture(video, url, original);
+    const isImage = texture.type === 'image' || texture.type === 'gif';
+    const contentTextures = !options.keepLibrary ? [texture] : original
+        ? state.contentTextures.map(t => t === original ? texture : t)
+        : [...state.contentTextures, texture];
+    cancelRigAnimation();
+    useStore.setState({
+        contentTextures, activeContentId: video.id,
+        ...(!isImage ? { videoPlaying: options.autoPlay !== false } : {}),
+    });
+    const cueId = options.cueId || (!hasMediaTimeline(texture) && video.cueId);
+    if (cueId) useStore.getState().applyCue(cueId);
     return { isImage };
+}
+
+export function playR2Video(video: R2Video, options: Options = {}) {
+    cancelMediaRequest();
+    return activate(video, video.r2_url, options);
+}
+
+export async function playGDriveVideo(video: GDriveVideo, options: Options = {}) {
+    const id = ++request;
+    const session = stageSessionId();
+    const current = useStore.getState().activeContentId;
+    let url: string;
+    try {
+        url = await resolveGDriveUrl(video.driveFileId);
+    } catch {
+        url = '/api/drive/stream/' + encodeURIComponent(video.driveFileId);
+    }
+    if (id !== request || session !== stageSessionId() || current !== useStore.getState().activeContentId ||
+        options.current?.() === false) return null;
+    return activate(video, url, options);
 }

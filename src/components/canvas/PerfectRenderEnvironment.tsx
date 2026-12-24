@@ -2,9 +2,7 @@
 
 import { Environment, ContactShadows } from '@react-three/drei';
 import { useStore } from '@/store/useStore';
-import { useThree } from '@react-three/fiber';
-import { useEffect, useState, Suspense, Component, ReactNode } from 'react';
-import * as THREE from 'three';
+import { useState, Suspense, Component, ReactNode } from 'react';
 
 // Valid drei Environment presets
 type EnvPreset = 'apartment' | 'city' | 'dawn' | 'forest' | 'lobby' | 'night' | 'park' | 'studio' | 'sunset' | 'warehouse';
@@ -55,7 +53,7 @@ class EnvErrorBoundary extends Component<{ children: ReactNode; onRetry: () => v
  * 2. 可控聚光燈（原生 Three.js spotLight，不渲染可見錐體）
  * 3. 接觸陰影 - 柔和的地面陰影
  */
-export function PerfectRenderEnvironment() {
+export function PerfectRenderEnvironment({ mobile }: { mobile: boolean }) {
     const perfectRenderEnabled = useStore((state) => state.perfectRenderEnabled);
     const envPreset = useStore((state) => state.envPreset) as EnvPreset;
     const envIntensity = useStore((state) => state.envIntensity);
@@ -64,7 +62,6 @@ export function PerfectRenderEnvironment() {
     // 環境貼圖載入失敗後的重試計數(改變即強制重掛 Environment 重新抓取)
     const [envRetryKey, setEnvRetryKey] = useState(0);
 
-    const { gl, scene } = useThree();
 
     // Tone mapping 改由 SceneGraph 的 EffectComposer 內 ToneMapping pass 統一處理。
     // 這裡「絕不」設定 gl.toneMapping:EffectComposer 會接管輸出並覆蓋它,
@@ -102,7 +99,7 @@ export function PerfectRenderEnvironment() {
                     scale={40}
                     blur={1.0}
                     far={6}
-                    resolution={1024}
+                    resolution={mobile ? 512 : 1024}
                     color="#000000"
                 />
             )}

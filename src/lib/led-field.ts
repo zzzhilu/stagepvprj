@@ -8,6 +8,13 @@ export class LedField {
     sources = new Set<Source>();
     receivers = new Set<T.Material>();
     private target = new T.WebGLRenderTarget(8, LIMIT, { depthBuffer: false });
+    // Pixel samples depend on the texture frame and UVs, not the world pose.
+    // A moving LED still updates its irradiance position on every frame.
+    private rows = Array.from({ length: LIMIT }, () => ({
+        id: -1, version: -1, matrix: new T.Matrix3(),
+    }));
+    private canvas?: HTMLCanvasElement;
+    private clearRows = () => { for (const row of this.rows) row.id = -1; };
     private centers = Array.from({ length: LIMIT }, () => new T.Vector4());
     private axes = Array.from({ length: LIMIT }, () => new T.Vector3());
     private uniforms = {
@@ -17,6 +24,38 @@ export class LedField {
         ledCount: { value: 0 },
         ledPower: { value: 0 },
     };
+    // Reflection capture also depends on motion and visibility, even if the
+    // irradiance atlas stayed cached. Check every panel, including those past
+    // the four-source spill budget. Orbiting a static scene never dirties it.
+    private probeSources = new WeakMap<Source, { world: T.Matrix4; uv: T.Matrix3; version: number; visible: boolean }>();
+    private probeCount = -1;
+    probeChanged() {
+        let changed = this.probeCount !== this.sources.size;
+        this.probeCount = this.sources.size;
+        for (const source of this.sources) {
+            const { group, map } = source;
+            let visible = true;
+            for (let p: T.Object3D | null = group; p; p = p.parent) {
+                if (!p.visible) { visible = false; break; }
+            }
+            group.updateWorldMatrix(true, false);
+            if (map.matrixAutoUpdate) map.updateMatrix();
+            const row = this.probeSources.get(source);
+            if (!row) {
+                this.probeSources.set(source, { world: group.matrixWorld.clone(), uv: map.matrix.clone(),
+                    version: map.source.version, visible });
+                changed = true;
+            } else if (row.visible !== visible || !row.world.equals(group.matrixWorld) ||
+                !row.uv.equals(map.matrix) || row.version !== map.source.version) {
+                row.visible = visible;
+                row.version = map.source.version;
+                row.world.copy(group.matrixWorld);
+                row.uv.copy(map.matrix);
+                changed = true;
+            }
+        }
+        return changed;
+    }
     private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2);
     private quad = new T.Mesh(
         new T.PlaneGeometry(2, 2),
@@ -57,7 +96,13 @@ export class LedField {
             clear = gl.autoClear;
         const face = gl.getActiveCubeFace(),
             mip = gl.getActiveMipmapLevel();
-        gl.autoClear = false;
+        if (this.canvas !== gl.domElement) {
+            this.canvas?.removeEventListener('webglcontextrestored', this.clearRows);
+            this.canvas = gl.domElement;
+            this.canvas.addEventListener('webglcontextrestored', this.clearRows);
+            this.clearRows();
+        }
+        let changed = false;
         let i = 0;
         try {
             for (const { map, group, bounds } of this.sources) {
@@ -87,6 +132,15 @@ export class LedField {
                 );
                 const u = this.quad.material.uniforms;
                 if (map.matrixAutoUpdate) map.updateMatrix();
+                const row = this.rows[i];
+                // Only request a new atlas row on a new decoded frame, a new
+                // source or a mapping edit. Paused video and stills are free.
+                if (row.id === map.id && row.version === map.source.version && row.matrix.equals(map.matrix)) {
+                    if (++i === LIMIT) break;
+                    continue;
+                }
+                changed = true;
+                gl.autoClear = false;
                 u.sourceMap.value = map;
                 u.transformUV.value.copy(map.matrix);
                 u.videoSRGB.value =
@@ -94,13 +148,18 @@ export class LedField {
                 this.target.viewport.set(0, i, 8, 1);
                 gl.setRenderTarget(this.target);
                 gl.render(this.quad, this.camera);
+                row.id = map.id;
+                row.version = map.source.version;
+                row.matrix.copy(map.matrix);
                 if (++i === LIMIT) break;
             }
             this.uniforms.ledCount.value = i;
         } finally {
             this.quad.material.uniforms.sourceMap.value = null;
-            gl.setRenderTarget(previous, face, mip);
-            gl.autoClear = clear;
+            if (changed) {
+                gl.setRenderTarget(previous, face, mip);
+                gl.autoClear = clear;
+            }
         }
     }
 
@@ -171,6 +230,9 @@ export class LedField {
     }
     private switches = new WeakMap<T.Material, { value: number }>();
     dispose() {
+        this.canvas?.removeEventListener('webglcontextrestored', this.clearRows);
+        this.canvas = undefined;
+        this.clearRows();
         this.target.dispose();
         this.quad.material.dispose();
         this.quad.geometry.dispose();

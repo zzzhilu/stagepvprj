@@ -50,6 +50,8 @@ export function DrawingOverlay({ projectId }: DrawingOverlayProps) {
     useEffect(() => { colorRef.current = color; }, [color]);
     useEffect(() => { lineWidthRef.current = lineWidth; }, [lineWidth]);
 
+    const memory = useRef<{ key: string; image: string } | null>(null);
+    const demo = typeof window !== 'undefined' && window.location.pathname === '/v2/client';
     const storageKey = `${STORAGE_KEY_PREFIX}${projectId || 'default'}`;
 
     // Setup canvas size (no DPR scaling — simpler, works on all devices)
@@ -67,7 +69,7 @@ export function DrawingOverlay({ projectId }: DrawingOverlayProps) {
             canvas.height = h;
 
             // Restore content
-            canvas.getContext('2d')!.drawImage(temp, 0, 0);
+            canvas.getContext('2d')!.drawImage(temp, 0, 0, w, h);
         }
     }, []);
 
@@ -87,12 +89,15 @@ export function DrawingOverlay({ projectId }: DrawingOverlayProps) {
         preview.height = h;
 
         // Load saved drawing
-        const savedData = localStorage.getItem(storageKey);
+        let savedData = memory.current?.key === storageKey ? memory.current.image : null;
+        if (!savedData && !demo) {
+            try { savedData = localStorage.getItem(storageKey); } catch { /* Private browsing. */ }
+        }
+        let cancelled = false;
         if (savedData) {
             const img = new Image();
             img.onload = () => {
-                const ctx = canvas.getContext('2d')!;
-                ctx.drawImage(img, 0, 0);
+                if (!cancelled) canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
             };
             img.src = savedData;
         }
@@ -104,8 +109,8 @@ export function DrawingOverlay({ projectId }: DrawingOverlayProps) {
             preview.height = window.innerHeight;
         };
         window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, [drawingMode, storageKey, setupCanvas]);
+        return () => { cancelled = true; window.removeEventListener('resize', handleResize); };
+    }, [drawingMode, storageKey, setupCanvas, demo]);
 
     // Save to localStorage
     const saveToStorage = useCallback(() => {
@@ -113,11 +118,12 @@ export function DrawingOverlay({ projectId }: DrawingOverlayProps) {
         if (!canvas) return;
         try {
             const dataUrl = canvas.toDataURL('image/png');
-            localStorage.setItem(storageKey, dataUrl);
+            memory.current = { key: storageKey, image: dataUrl };
+            if (!demo) localStorage.setItem(storageKey, dataUrl);
         } catch (e) {
             console.warn('Failed to save drawing:', e);
         }
-    }, [storageKey]);
+    }, [storageKey, demo]);
 
     // Get pointer coords relative to viewport
     const getPoint = useCallback((e: React.PointerEvent): Point => {
@@ -260,8 +266,11 @@ export function DrawingOverlay({ projectId }: DrawingOverlayProps) {
         const preview = previewRef.current;
         if (preview) preview.getContext('2d')!.clearRect(0, 0, preview.width, preview.height);
 
-        localStorage.removeItem(storageKey);
-    }, [storageKey]);
+        memory.current = null;
+        if (!demo) {
+            try { localStorage.removeItem(storageKey); } catch { /* Storage unavailable. */ }
+        }
+    }, [storageKey, demo]);
 
     if (!drawingMode) return null;
 
@@ -326,7 +335,7 @@ export function DrawingOverlay({ projectId }: DrawingOverlayProps) {
             {/* Drawing Toolbar - positioned next to sidebar */}
             <div
                 data-ui-element
-                className="fixed left-[72px] top-1/2 -translate-y-1/2 z-[70] flex flex-col items-center gap-1.5 bg-gray-900/90 backdrop-blur-xl rounded-2xl px-2 py-3 border border-red-400/30 shadow-2xl"
+                className="stage-sketch-tools fixed left-[72px] top-1/2 -translate-y-1/2 z-[70] flex flex-col items-center gap-1.5 bg-gray-900/90 backdrop-blur-xl rounded-2xl px-2 py-3 border border-red-400/30 shadow-2xl"
             >
                 {/* Tools */}
                 {tools.map(t => (

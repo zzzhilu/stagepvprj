@@ -1,49 +1,58 @@
-import { useStore } from '@/store/useStore';
+import { useStore, type GDriveVideo, type StageCue } from '@/store/useStore';
 import { matchCueForFilename } from '@/lib/cue-match';
 
-/**
- * Google Drive 資料夾同步(共用邏輯,後台 GDriveVideoManager 與客戶端面板皆可用)。
- * 拉取資料夾影片 → 與現有列表 merge(保留既有 cue 綁定等配置)→ cue 自動匹配
- * (見 lib/cue-match.ts;檔名不含 cue 時使用第一個 cue)→ 更新 store。
- * 回傳同步到的影片數。呼叫端自行負責持久化(admin auto-save 或客戶端部分更新)。
- */
-export async function syncGDriveFolder(projectId: string, folderId: string): Promise<number> {
-    const res = await fetch(`/api/drive/sync?folderId=${folderId}`);
-    if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || '同步失敗,請確認資料夾已分享給服務帳號');
-    }
-    const data = await res.json();
+import { stageSessionId } from './stage-project';
 
-    const currentState = useStore.getState();
-    const currentGDriveVideos = currentState.gdriveVideos || [];
-    const currentCues = currentState.cues || [];
-    const currentProjectVideos = currentGDriveVideos.filter((v: any) => v.folderId === folderId);
+type FileInfo = { id: string; name: string; createdTime?: string; thumbnail_url?: string; size?: string };
+let latest = 0;
 
-    const newVideos = data.videos.map((vid: any) => {
-        const existing = currentProjectVideos.find((p: any) => p.driveFileId === vid.id);
-
-        const autoCueId = matchCueForFilename(vid.name, currentCues);
-
-        if (existing) {
-            return { ...existing, cueId: existing.cueId || autoCueId, filename: vid.name, thumbnail_url: vid.thumbnail_url, size: vid.size };
-        }
+export function mergeFolder(folderId: string, files: FileInfo[], previous: GDriveVideo[], cues: StageCue[]) {
+    const rest = previous.filter(v => v.folderId !== folderId);
+    const current = previous.filter(v => v.folderId === folderId);
+    const byFile = new Map([...rest, ...current].map(v => [v.driveFileId, v]));
+    const unique = new Map(files.map(file => [file.id, file]));
+    const videos = Array.from(unique.values(), file => {
+        if (!file.id || !file.name) throw new Error('影片資料不完整，保留原播放清單');
+        const old = byFile.get(file.id);
+        const cueId = old?.cueId || matchCueForFilename(file.name, cues);
+        const sameFolder = old && old.folderId === folderId;
+        if (sameFolder && old.filename === file.name && old.thumbnail_url === file.thumbnail_url &&
+            old.size === file.size && old.cueId === cueId) return old;
         return {
-            id: Math.random().toString(36).substring(2, 9),
-            driveFileId: vid.id,
-            filename: vid.name,
-            thumbnail_url: vid.thumbnail_url,
-            uploadedAt: new Date(vid.createdTime).getTime(),
-            size: vid.size,
-            folderId,
-            cueId: autoCueId,
+            ...old,
+            // Keep legacy links stable. A moved file may also still be listed in
+            // a different folder, so never copy its internal ID into two rows.
+            id: sameFolder ? old.id : Math.random().toString(36).substring(2, 11),
+            driveFileId: file.id, filename: file.name, thumbnail_url: file.thumbnail_url, size: file.size,
+            uploadedAt: old?.uploadedAt ?? (Date.parse(file.createdTime || '') || Date.now()),
+            folderId, cueId,
         };
     });
+    const unchanged = current.length === videos.length && current.every((v,i) => v === videos[i]);
+    return { videos, all: unchanged ? previous : [...rest, ...videos] };
+}
 
-    const otherVideos = currentGDriveVideos.filter((v: any) => v.folderId !== folderId);
-    currentState.setGDriveVideos([...otherVideos, ...newVideos]);
-    currentState.setGDriveFolder(projectId, folderId);
-    return newVideos.length;
+// All three sync entry points use the same ordering, ID and timeline rules.
+export async function syncGDriveFolder(projectId: string, folderId: string,
+    options?: { manual?: boolean; signal?: AbortSignal }) {
+    const session = stageSessionId(), ticket = ++latest;
+    const source = useStore.getState().gdriveFolders[projectId];
+    const url = '/api/drive/sync?folderId=' + encodeURIComponent(folderId) + (options?.manual ? '&t=' + Date.now() : '');
+    const res = await fetch(url, { signal: options?.signal });
+    const data = await res.json();
+    if (!res.ok || !Array.isArray(data.videos)) throw new Error(data.error || '同步失敗，保留原播放清單');
+    const state = useStore.getState();
+    if (ticket !== latest || session !== stageSessionId() || options?.signal?.aborted ||
+        state.gdriveFolders[projectId] !== source) return null;
+    const { videos, all } = mergeFolder(folderId, data.videos, state.gdriveVideos, state.cues);
+    const changed = all !== state.gdriveVideos;
+    if (changed || source !== folderId) {
+        useStore.setState({
+            gdriveVideos: all,
+            ...(source !== folderId ? { gdriveFolders: { ...state.gdriveFolders, [projectId]: folderId } } : {}),
+        });
+    }
+    return { videos, all, changed, session };
 }
 
 /** 從整串 Google Drive 資料夾網址解析 folder ID(客戶直接貼整個連結即可) */

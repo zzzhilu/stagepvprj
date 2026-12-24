@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { CONCERT_LIGHTS, DEFAULT_SPILL } from '@/lib/stage-lighting';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, createJSONStorage, type PersistStorage } from 'zustand/middleware';
 import * as THREE from 'three';
+import { rebaseLinks, rebaseLightLink } from '@/lib/stage-links';
 import type { MaterialId, MaterialOverrides } from '@/lib/materials';
-import { nullLocalMatrix, nullWorldMatrix, reparentTransform } from '@/lib/rig-utils';
+import { nullLocalMatrix, nullWorldMatrix, reparentTransform, isSelfOrDescendant, rigValue, validRigTarget, withoutRigValues } from '@/lib/rig-utils';
 
 // Types based on SAD 5.1 & 5.2
 export type ModelType = 'venues' | 'stage' | 'static_LED' | 'moving_LED' | 'moving_prop' | 'basic_camera' | 'floor_plan' | 'prop' | 'band';
@@ -338,6 +339,7 @@ interface State {
 
     // Camera Stream State [NEW]
     cameraStreamActive: boolean;
+    cameraInput: MediaStream | null; // Runtime only. Never serialize a browser capture.
     cameraStreamDeviceId: string | null;
     cameraStreamMode: 'webcam' | 'screen'; // 訊號來源:webcam 或螢幕/視窗擷取(runtime-only)
     screenCropRatio: number;          // 螢幕擷取保留底部高度比例(0~1;後台預設,同步)
@@ -575,7 +577,7 @@ interface State {
 
 // ===== 機關值動畫(cue 切換時平滑過渡)=====
 let rigAnimFrame: number | null = null;
-function cancelRigAnimation() {
+export function cancelRigAnimation() {
     if (rigAnimFrame !== null && typeof window !== 'undefined') {
         cancelAnimationFrame(rigAnimFrame);
         rigAnimFrame = null;
@@ -585,8 +587,62 @@ function cancelRigAnimation() {
 /** 快照所有機關的有效值(未調整過的補上 defaultValue,確保 cue 完整且可重現) */
 function snapshotRigValues(rigs: RigControl[], rigValues: Record<string, number>): Record<string, number> {
     const snapshot: Record<string, number> = {};
-    rigs.forEach(r => { snapshot[r.id] = rigValues[r.id] ?? r.defaultValue; });
+    rigs.forEach(r => { snapshot[r.id] = rigValue(r, rigValues[r.id]); });
     return snapshot;
+}
+
+// Playback is transient. Keep the current pose in memory so an explicit
+// “update Cue” still captures it, without writing the project every video frame.
+let samplingTimeline = false;
+let temporaryScene = false;
+
+/** Keep shared views and the bundled example isolated from the local editor draft. */
+export function previewLocalScene(snapshot: Partial<State>) {
+    const previous = useStore.getState();
+    temporaryScene = true;
+    useStore.setState({ ...useStore.getInitialState(), ...snapshot }, true);
+    return () => {
+        if (!temporaryScene) return;
+        useStore.setState(previous, true);
+        temporaryScene = false;
+    };
+}
+export function isSamplingTimeline() { return samplingTimeline; }
+export function applyTimelineFrame(patch: Partial<Pick<State, 'stageObjects' | 'stageLights' | 'rigValues'>>) {
+    samplingTimeline = true;
+    try {
+        useStore.setState(patch);
+    } finally {
+        samplingTimeline = false;
+    }
+}
+
+// Zustand persist runs even when a transient key such as the video clock changes.
+// Compare immutable references before JSON serialization, not after it.
+function projectStorage(): PersistStorage<Partial<State>> | undefined {
+    const json = createJSONStorage<Partial<State>>(() => localStorage);
+    if (!json) return undefined;
+    let last: Partial<State> | undefined;
+    return {
+        getItem: name => json.getItem(name),
+        removeItem(name) {
+            last = undefined;
+            return json.removeItem(name);
+        },
+        setItem(name, snapshot) {
+            if (temporaryScene) return;
+            const data = snapshot.state;
+            const previous = last;
+            if (previous && (Object.keys(data) as (keyof State)[]).every(key => data[key] === previous[key])) return;
+            if (samplingTimeline) {
+                last = data;
+                return;
+            }
+            const result = json.setItem(name, snapshot);
+            last = data;
+            return result;
+        },
+    };
 }
 
 export const useStore = create<State>()(
@@ -646,6 +702,7 @@ export const useStore = create<State>()(
 
             // Camera Stream defaults [NEW]
             cameraStreamActive: false,
+            cameraInput: null,
             cameraStreamDeviceId: null,
             cameraStreamMode: 'webcam',
             screenCropRatio: 1,
@@ -778,57 +835,44 @@ export const useStore = create<State>()(
                 cues: state.cues.map(c => c.id === id ? { ...c, name } : c)
             })),
 
-            removeCue: (id) => set((state) => ({
-                cues: state.cues.filter(c => c.id !== id),
-                activeCueId: state.activeCueId === id ? null : state.activeCueId
-            })),
+            removeCue: (id) => {
+                if (get().activeCueId === id) cancelRigAnimation();
+                set(state => ({
+                    cues: state.cues.filter(c => c.id !== id),
+                    activeCueId: state.activeCueId === id ? null : state.activeCueId
+                }));
+            },
 
             applyCue: (id) => {
                 const cue = get().cues.find(c => c.id === id);
                 if (!cue) return;
+                cancelRigAnimation();
 
                 set((state) => {
 
-                // Update all stage objects based on cue data
-                const newObjects = state.stageObjects.map(obj => {
-                    const transform = cue.transforms.find(t => t.id === obj.id);
-                    if (transform) {
+                    const transforms = new Map(cue.transforms?.map(t => [t.id, t]));
+                    let moved = false;
+                    const objects = state.stageObjects.map(obj => {
+                        const t = transforms.get(obj.id);
+                        if (!t) return obj;
+                        const prev = obj.instances[0];
+                        if (prev && t.pos.every((v,i) => v === prev.pos[i]) && t.rot.every((v,i) => v === prev.rot[i])
+                            && t.scale.every((v,i) => v === prev.scale[i])) return obj;
+                        moved = true;
                         return {
                             ...obj,
-                            instances: [{
-                                pos: transform.pos,
-                                rot: transform.rot,
-                                scale: transform.scale
-                            }]
+                            instances: [{ ...prev, pos: t.pos, rot: t.rot, scale: t.scale }, ...obj.instances.slice(1)],
                         };
-                    }
-                    return obj;
-                });
-
-                // Restore light states if present in cue
-                let newLights = state.stageLights;
-                if (cue.lightStates && cue.lightStates.length > 0) {
-                    newLights = state.stageLights.map(light => {
-                        const saved = cue.lightStates!.find(ls => ls.id === light.id);
-                        if (saved) {
-                            return {
-                                ...light,
-                                position: saved.position,
-                                rotation: saved.rotation,
-                                intensity: saved.intensity,
-                                color: saved.color,
-                                enabled: saved.enabled,
-                            };
-                        }
-                        return light;
                     });
-                }
-
-                return {
-                    stageObjects: newObjects,
-                    stageLights: newLights,
-                    activeCueId: id
-                };
+                    const lights = new Map(cue.lightStates?.map(l => [l.id, l]));
+                    return {
+                        ...(moved ? { stageObjects: objects } : {}),
+                        ...(lights.size ? { stageLights: state.stageLights.map(l => {
+                            const saved = lights.get(l.id);
+                            return saved ? { ...l, ...saved } : l;
+                        }) } : {}),
+                        activeCueId: id,
+                    };
                 });
 
                 // 機關值:平滑動畫過渡到 cue 的快照(滑桿與場景同步動)
@@ -844,9 +888,7 @@ export const useStore = create<State>()(
             setHoveredObjectName: (name) => set({ hoveredObjectName: name }),
             setGizmoEnabled: (enabled) => set({
                 gizmoEnabled: enabled,
-                selectedObjectId: enabled ? null : null,
-                selectedLightId: enabled ? null : null,
-                selectedNullId: enabled ? null : null,
+                ...(!enabled ? { selectedObjectId: null, selectedLightId: null, selectedNullId: null } : {}),
             }),
 
             // Floor Plan Texture Action
@@ -875,13 +917,14 @@ export const useStore = create<State>()(
             })),
             removeStageLight: (id) => set((state) => ({
                 stageLights: state.stageLights.filter(l => l.id !== id),
+                cues: state.cues.map(cue => cue.lightStates?.some(l => l.id === id)
+                    ? { ...cue, lightStates: cue.lightStates.filter(l => l.id !== id) } : cue),
                 selectedLightId: state.selectedLightId === id ? null : state.selectedLightId,
             })),
-            updateStageLight: (id, updates) => set((state) => ({
-                stageLights: state.stageLights.map(l =>
-                    l.id === id ? { ...l, ...updates } : l
-                ),
-            })),
+            updateStageLight: (id, updates) => set(state => {
+                if ('parentId' in updates) return rebaseLightLink(state, id, updates);
+                return { stageLights: state.stageLights.map(l => l.id === id ? { ...l, ...updates, id } : l) };
+            }),
             duplicateStageLight: (id) => set((state) => {
                 const src = state.stageLights.find(l => l.id === id);
                 if (!src) return {};
@@ -900,24 +943,20 @@ export const useStore = create<State>()(
                     if (obj.id === id) {
                         return {
                             ...obj,
-                            instances: [{ pos, rot, scale }]
+                            instances: [{ ...obj.instances[0], pos, rot, scale }, ...obj.instances.slice(1)]
                         };
                     }
                     return obj;
                 })
             })),
 
-            linkObject: (childId, parentId) => set((state) => ({
-                stageObjects: state.stageObjects.map(obj => {
-                    if (obj.id === childId) {
-                        return {
-                            ...obj,
-                            parentId: parentId ?? undefined
-                        };
-                    }
-                    return obj;
-                })
-            })),
+            linkObject: (childId, parentId) => set(state => {
+                const child = state.stageObjects.find(o => o.id === childId);
+                if (!child || (child.parentId ?? null) === parentId) return state;
+                if (parentId && (!state.stageObjects.some(o => o.id === parentId) ||
+                    isSelfOrDescendant(state.stageObjects, childId, parentId))) return state;
+                return rebaseLinks(state, state.stageObjects.map(o => o.id === childId ? { ...o, parentId } : o));
+            }),
 
             addView: (view) => set((state) => ({ views: [...state.views, view] })),
 
@@ -927,18 +966,52 @@ export const useStore = create<State>()(
                 )
             })),
 
-            removeObject: (id) => set((state) => ({
-                stageObjects: state.stageObjects.filter(obj => obj.id !== id),
-                // 級聯清除指向此物件的機關
-                rigs: state.rigs.filter(r => !(r.targetType === 'object' && r.targetId === id))
-            })),
+            removeObject: (id) => set((state) => {
+                const removed = state.stageObjects.find(o => o.id === id);
+                if (!removed) return state;
+                const deleted = new Set(state.rigs.filter(r => r.targetType === 'object' && r.targetId === id).map(r => r.id));
+                const objectBounds = { ...state.objectBounds };
+                delete objectBounds[id];
+                const objects = state.stageObjects.filter(o => o.id !== id).map(o => {
+                    if (o.parentId !== id) return o;
+                    const parentId = removed.parentId && removed.parentId !== id &&
+                        !isSelfOrDescendant(state.stageObjects, o.id, removed.parentId) ? removed.parentId : null;
+                    return { ...o, parentId, rigMirror: !!removed.rigMirror };
+                });
+                const result = rebaseLinks(state, objects, state.nulls, id);
+                return {
+                    ...result,
+                    liteModeKeepIds: state.liteModeKeepIds.filter(k => k !== id),
+                    ledLayouts: state.ledLayouts.map(l => l.rects.some(r => r.objectId === id)
+                        ? { ...l, rects: l.rects.filter(r => r.objectId !== id) } : l),
+                    selectedObjectId: state.selectedObjectId === id ? null : state.selectedObjectId,
+                    objectBounds,
+                    rigs: state.rigs.filter(r => !deleted.has(r.id)),
+                    ...withoutRigValues(deleted, state.rigValues, result.cues),
+                };
+            }),
 
             // ===== 機關系統 actions =====
-            addNull: (node) => set((state) => ({ nulls: [...state.nulls, node] })),
+            addNull: (node) => set(state => {
+                if (state.nulls.some(n => n.id === node.id) ||
+                    (node.parentId && !state.nulls.some(n => n.id === node.parentId))) return state;
+                return { nulls: [...state.nulls, node] };
+            }),
 
-            updateNull: (id, patch) => set((state) => ({
-                nulls: state.nulls.map(n => n.id === id ? { ...n, ...patch, id: n.id } : n)
-            })),
+            updateNull: (id, patch) => set((state) => {
+                const node = state.nulls.find(n => n.id === id);
+                if (!node) return state;
+                const { parentId } = patch;
+                let next = { ...node, ...patch, id };
+                if (parentId !== undefined && parentId !== node.parentId) {
+                    if (parentId && (!state.nulls.some(n => n.id === parentId) ||
+                        isSelfOrDescendant(state.nulls, id, parentId))) return state;
+                    const pose = reparentTransform(node.pos, node.rot,
+                        nullWorldMatrix(node.parentId, state.nulls), nullWorldMatrix(parentId, state.nulls));
+                    next = { ...node, ...pose, ...patch, id };
+                }
+                return { nulls: state.nulls.map(n => n.id === id ? next : n) };
+            }),
 
             // 刪除 Null:子節點與子物件重新掛回其 parent,世界位置保持不變;
             // 指向此 Null 的機關一併清除。
@@ -958,19 +1031,13 @@ export const useStore = create<State>()(
                         return { ...n, parentId: node.parentId, pos, rot };
                     });
 
-                const stageObjects = state.stageObjects.map(o => {
-                    if (o.parentId !== id) return o;
-                    const instances = o.instances.map(inst => {
-                        const { pos, rot } = reparentTransform(inst.pos, inst.rot, nodeLocal, identity);
-                        return { ...inst, pos, rot };
-                    });
-                    return { ...o, parentId: node.parentId, instances };
-                });
-
-                const rigs = state.rigs.filter(r => !(r.targetType === 'null' && r.targetId === id));
-
+                const stageObjects = state.stageObjects.map(o => o.parentId === id ? { ...o, parentId: node.parentId } : o);
+                const { stageObjects: rebased, cues } = rebaseLinks(state, stageObjects, nulls);
+                const deleted = new Set(state.rigs.filter(r => r.targetType === 'null' && r.targetId === id).map(r => r.id));
                 return {
-                    nulls, stageObjects, rigs,
+                    nulls, stageObjects: rebased,
+                    rigs: state.rigs.filter(r => !deleted.has(r.id)),
+                    ...withoutRigValues(deleted, state.rigValues, cues),
                     selectedNullId: state.selectedNullId === id ? null : state.selectedNullId,
                 };
             }),
@@ -979,41 +1046,44 @@ export const useStore = create<State>()(
             // 座標轉換以「基底」transform 為準,不含機關偏移。
             setObjectParent: (objectId, parentId) => set((state) => {
                 const obj = state.stageObjects.find(o => o.id === objectId);
-                if (!obj) return {};
-                if ((obj.parentId ?? null) === parentId) return {};
+                if (!obj || (obj.parentId ?? null) === parentId) return state;
+                if (parentId && !state.nulls.some(n => n.id === parentId)) return state;
 
-                const fromWorld = nullWorldMatrix(obj.parentId ?? null, state.nulls);
-                const toWorld = nullWorldMatrix(parentId, state.nulls);
+                return rebaseLinks(state, state.stageObjects.map(o => o.id === objectId ? { ...o, parentId } : o));
+            }),
 
-                const instances = obj.instances.map(inst => {
-                    const { pos, rot } = reparentTransform(inst.pos, inst.rot, fromWorld, toWorld);
-                    return { ...inst, pos, rot };
-                });
+            addRig: (rig) => set(state => {
+                if (state.rigs.some(r => r.id === rig.id) || !validRigTarget(rig, state.nulls, state.stageObjects)) return state;
+                if (!Number.isFinite(rig.min) || !Number.isFinite(rig.max) || rig.min >= rig.max) return state;
+                return { rigs: [...state.rigs, { ...rig, defaultValue: rigValue(rig, rig.defaultValue) }] };
+            }),
 
+            updateRig: (id, patch) => set(state => {
+                const old = state.rigs.find(r => r.id === id);
+                if (!old) return state;
+                const rig = { ...old, ...patch, id };
+                if (!validRigTarget(rig, state.nulls, state.stageObjects) ||
+                    ![rig.min, rig.max, rig.defaultValue].every(Number.isFinite) || rig.min >= rig.max) return state;
+                rig.defaultValue = rigValue(rig, rig.defaultValue);
+                const value = state.rigValues[id];
                 return {
-                    stageObjects: state.stageObjects.map(o =>
-                        o.id === objectId ? { ...o, parentId, instances } : o
-                    )
+                    rigs: state.rigs.map(r => r.id === id ? rig : r),
+                    ...(value !== undefined ? { rigValues: { ...state.rigValues, [id]: rigValue(rig, value) } } : {}),
                 };
             }),
 
-            addRig: (rig) => set((state) => ({ rigs: [...state.rigs, rig] })),
-
-            updateRig: (id, patch) => set((state) => ({
-                rigs: state.rigs.map(r => r.id === id ? { ...r, ...patch, id: r.id } : r)
+            removeRig: (id) => set(state => ({
+                rigs: state.rigs.filter(r => r.id !== id),
+                ...withoutRigValues(new Set([id]), state.rigValues, state.cues),
             })),
 
-            removeRig: (id) => set((state) => {
-                const rigValues = { ...state.rigValues };
-                delete rigValues[id];
-                return { rigs: state.rigs.filter(r => r.id !== id), rigValues };
-            }),
-
-            setRigValue: (rigId, value) => {
-                cancelRigAnimation(); // 手動拖動優先,中斷 cue 動畫
-                set((state) => ({
-                    rigValues: { ...state.rigValues, [rigId]: value }
-                }));
+            setRigValue: (id, value) => {
+                const state = get();
+                const rig = state.rigs.find(r => r.id === id);
+                if (!rig || !Number.isFinite(value)) return;
+                cancelRigAnimation();
+                const v = rigValue(rig, value);
+                if (state.rigValues[id] !== v) set({ rigValues: { ...state.rigValues, [id]: v } });
             },
 
             resetRigValues: () => {
@@ -1021,35 +1091,36 @@ export const useStore = create<State>()(
                 set({ rigValues: {} });
             },
 
-            // 機關值補間動畫:easeInOutQuad,驅動 store 更新 → 滑桿 UI 與 3D 場景同步反應
             animateRigValues: (target, duration = 800) => {
                 cancelRigAnimation();
-                if (typeof window === 'undefined' || duration <= 0) {
-                    set((state) => ({ rigValues: { ...state.rigValues, ...target } }));
-                    return;
-                }
-
-                const stateNow = get();
-                const from: Record<string, number> = {};
-                for (const id of Object.keys(target)) {
-                    const rig = stateNow.rigs.find(r => r.id === id);
-                    if (!rig || !Number.isFinite(target[id])) continue; // 已刪除的機關或壞值跳過
-                    from[id] = stateNow.rigValues[id] ?? rig.defaultValue;
-                }
-                const keys = Object.keys(from);
-                if (keys.length === 0) return;
-
-                const start = performance.now();
-                const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+                const { rigs, rigValues } = get();
+                const tracks = rigs.flatMap(r => {
+                    if (!Number.isFinite(target[r.id])) return [];
+                    const from = rigValue(r, rigValues[r.id]);
+                    const to = rigValue(r, target[r.id]);
+                    return from === to ? [] : [{ rig: r, from, to }];
+                });
+                if (!tracks.length) return;
+                const instant = typeof window === 'undefined' || !Number.isFinite(duration) || duration <= 0;
+                const start = instant ? 0 : performance.now();
+                let expected = rigValues;
                 const step = (now: number) => {
-                    const t = Math.min(1, (now - start) / duration);
-                    const e = ease(t);
-                    const next: Record<string, number> = {};
-                    keys.forEach(k => { next[k] = from[k] + (target[k] - from[k]) * e; });
-                    set((state) => ({ rigValues: { ...state.rigValues, ...next } }));
-                    rigAnimFrame = t < 1 ? requestAnimationFrame(step) : null;
+                    rigAnimFrame = null;
+                    // Timeline seeks, project loads and rig edits supersede older transitions.
+                    const current = get();
+                    if (current.rigs !== rigs || current.rigValues !== expected) return;
+                    const t = instant ? 1 : Math.min(1, Math.max(0, (now - start) / duration));
+                    const e = t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2;
+                    const next = { ...expected };
+                    for (const { rig, from, to } of tracks) {
+                        next[rig.id] = t === 1 ? to : rigValue(rig, from + (to - from) * e);
+                    }
+                    expected = next;
+                    if (t < 1) rigAnimFrame = requestAnimationFrame(step);
+                    set({ rigValues: next });
                 };
-                rigAnimFrame = requestAnimationFrame(step);
+                if (instant) step(0);
+                else rigAnimFrame = requestAnimationFrame(step);
             },
 
             setToolbarExpanded: (expanded) => set({ toolbarExpanded: expanded }),
@@ -1128,7 +1199,10 @@ export const useStore = create<State>()(
             setActiveView: (id) => set({ activeViewId: id }),
 
             // Drawing & Screenshot
-            setDrawingMode: (enabled) => set({ drawingMode: enabled }),
+            setDrawingMode: (enabled) => set({
+                drawingMode: enabled,
+                ...(enabled ? { measureMode: false, paperFigureMode: false, walkMode: false } : {}),
+            }),
             showScreenshotToast: () => {
                 set({ screenshotToast: true });
                 setTimeout(() => set({ screenshotToast: false }), 2000);
@@ -1141,7 +1215,9 @@ export const useStore = create<State>()(
             }),
 
             // Camera Stream Actions [NEW]
-            setCameraStreamActive: (active) => set({ cameraStreamActive: active }),
+            setCameraStreamActive: (active) => set(s => active
+                ? { cameraStreamActive: !!s.cameraInput }
+                : { cameraStreamActive: false, cameraInput: null, cameraStreamDeviceId: null }),
             setCameraStreamDeviceId: (deviceId) => set({ cameraStreamDeviceId: deviceId }),
             setCameraStreamMode: (mode) => set({ cameraStreamMode: mode }),
             setScreenCropRatio: (ratio) => set({ screenCropRatio: Math.min(Math.max(ratio, 0.05), 1) }),
@@ -1154,7 +1230,10 @@ export const useStore = create<State>()(
             },
 
             // Paper Figure Actions
-            setPaperFigureMode: (enabled) => set({ paperFigureMode: enabled }),
+            setPaperFigureMode: (enabled) => set({
+                paperFigureMode: enabled,
+                ...(enabled ? { measureMode: false, drawingMode: false, walkMode: false } : {}),
+            }),
             addPaperFigure: (figure) => set((state) => ({
                 paperFigures: [...state.paperFigures, figure]
             })),
@@ -1171,7 +1250,10 @@ export const useStore = create<State>()(
             setPaperFigures: (figures) => set({ paperFigures: figures }),
 
             // Walk Mode Actions
-            setWalkMode: (enabled) => set({ walkMode: enabled }),
+            setWalkMode: (enabled) => set({
+                walkMode: enabled, walkMoveInput: { x: 0, y: 0 },
+                ...(enabled ? { measureMode: false, drawingMode: false, paperFigureMode: false } : {}),
+            }),
             setWalkMoveInput: (input) => set({ walkMoveInput: input }),
 
             setLoading: (loading, message = '') => set({ isLoading: loading, loadingMessage: message }),
@@ -1363,7 +1445,7 @@ export const useStore = create<State>()(
         }),
         {
             name: 'stage-preview-storage', // localStorage key
-            storage: createJSONStorage(() => localStorage),
+            storage: projectStorage(),
             partialize: (state) => ({
                 // Persist these fields (contentTextures now safe with Cloudinary URLs)
                 stageObjects: state.stageObjects,
@@ -1424,9 +1506,14 @@ const PROJECT_SCOPED_KEYS = [
     'screenCropRatio', 'clientEditPasswordHash', 'liteModeKeepIds', 'gdriveFolders', 'floorPlanTextureUrl',
     'ambientIntensity', 'directionalIntensity', 'bloomIntensity', 'bloomThreshold',
     'perfectRenderEnabled', 'envPreset', 'envIntensity', 'contactShadow', 'toneMapping', 'spotLights',
-    'perfectLightScale', 'liteModeDefault', 'ledSpillIntensity',
+    'mainLightAzimuth', 'mainLightElevation', 'perfectLightScale', 'liteModeDefault', 'ledSpillIntensity',
     'reflectionMirror', 'reflectionBlur', 'reflectionMetalness',
-    'nulls', 'rigs',
+    'nulls', 'rigs', 'rigValues', 'activeCueId', 'objectBounds', 'selectedNullId', 'selectedObjectId',
+    'stageLights', 'paperFigures', 'clientEditMode', 'liveRole', 'showCameraModels',
+    'toolbarExpanded', 'bottomPanelExpanded', 'firstFrameRendered', 'isRecordingMode', 'capturePending',
+    'cameraStreamActive', 'cameraInput', 'cameraStreamMode', 'cameraStreamDeviceId', 'cameraStreamError', 'videoCurrentTime', 'videoDuration', 'videoPlaying',
+    'paperFigureMode', 'drawingMode', 'walkMode', 'walkMoveInput', 'measureMode', 'hoveredObjectName',
+    'selectedLightId', 'liteMode', 'fov', 'renderMode', 'clientLayoutOverride', 'screenCropOverride', 'gizmoEnabled', 'mode',
 ] as const satisfies readonly (keyof State)[];
 
 /** 專案層級欄位的初始值(getInitialState 為未經 persist 還原的原始預設) */

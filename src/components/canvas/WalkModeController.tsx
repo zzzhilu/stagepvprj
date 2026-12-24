@@ -39,17 +39,8 @@ export function WalkModeController() {
      * LED surfaces are identified by their parent StageObject's material_id.
      */
     const getCollidables = (): THREE.Object3D[] => {
-        const stageObjects = useStore.getState().stageObjects;
-        // Build a Set of model_paths that are emissive (LED screens)
-        const emissiveModelPaths = new Set<string>();
-        stageObjects.forEach(obj => {
-            if (obj.material_id === 'emissive' || obj.material_id === 'emissiveMesh') {
-                emissiveModelPaths.add(obj.model_path);
-            }
-        });
-
         const meshes: THREE.Object3D[] = [];
-        scene.traverse((obj) => {
+        scene.traverseVisible((obj) => {
             if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
 
             // Skip helpers, gizmos, transform controls
@@ -60,27 +51,17 @@ export function WalkModeController() {
                 obj.parent?.userData?.isPaperFigure;
             if (skip) return;
 
-            // Skip emissive/LED meshes — check parent group's source model
-            // The mesh is inside a <group> rendered by StageObjectRenderer.
-            // We check if any ancestor group corresponds to an emissive StageObject.
-            let isLED = false;
             let parent = obj.parent;
             while (parent) {
-                // StageObjectRenderer renders meshes with material set by material_id.
-                // LED materials: MeshBasicMaterial with toneMapped=false, or emissive MeshPhysicalMaterial
-                const mat = obj.material as THREE.Material;
-                if (mat && 'toneMapped' in mat && (mat as any).toneMapped === false) {
-                    isLED = true;
-                    break;
-                }
+                if (parent.userData.isStageLED || parent.userData.isHelper || parent.userData.isPaperFigure ||
+                    parent.userData.isTransformControls) return;
                 parent = parent.parent;
             }
-            if (isLED) return;
 
             // Skip ground plane (very large planes)
             const geo = obj.geometry;
             if (geo) {
-                geo.computeBoundingBox();
+                if (!geo.boundingBox) geo.computeBoundingBox();
                 const bb = geo.boundingBox;
                 if (bb) {
                     const sizeX = bb.max.x - bb.min.x;

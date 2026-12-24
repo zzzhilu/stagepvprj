@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { isSelfOrDescendant, objectWorldPosition, worldPosToLocal, BOUNDS_FEATURES, boundsFeatureWorldPos } from '@/lib/rig-utils';
 import { RigIcon, NullIcon, LinkIcon, RotateIcon, TranslateIcon, PickIcon } from '@/components/ui/icons';
 import { getObjectLabel } from '@/lib/object-utils';
-import { getRigStep } from '@/lib/rig-utils';
+import { getRigStep, parseRigNumber, rigValue, validRigTarget, rigSliderStep } from '@/lib/rig-utils';
+import { RigValueField } from '@/components/ui/RigValueField';
 
 const AXIS_OPTIONS: RigAxis[] = ['x', 'y', 'z'];
 
@@ -15,26 +16,27 @@ const AXIS_OPTIONS: RigAxis[] = ['x', 'y', 'z'];
  * 避免輸入負號或小數點過程被 parseFloat 打斷。
  */
 function NumberField({
-    value, onCommit, className = '', placeholder = ''
+    value, onCommit, className = '', placeholder = '', validate, label
 }: {
     value: number;
     onCommit: (v: number) => void;
     className?: string;
     placeholder?: string;
+    validate?: (n: number) => boolean;
+    label?: string;
 }) {
     const [text, setText] = useState(String(value));
+    const cancel = useRef(false);
 
     useEffect(() => {
         setText(String(value));
     }, [value]);
 
     const commit = () => {
-        const parsed = parseFloat(text);
-        if (Number.isFinite(parsed)) {
-            onCommit(parsed);
-        } else {
-            setText(String(value)); // 還原
-        }
+        const parsed = parseRigNumber(text);
+        setText(String(value));
+        if (!cancel.current && parsed !== undefined && (!validate || validate(parsed))) onCommit(parsed);
+        cancel.current = false;
     };
 
     return (
@@ -43,10 +45,19 @@ function NumberField({
             inputMode="decimal"
             value={text}
             placeholder={placeholder}
+            aria-label={label || placeholder}
+            aria-invalid={!!validate && !validate(parseRigNumber(text) ?? NaN)}
             onChange={(e) => setText(e.target.value)}
             onBlur={commit}
-            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-            className={`bg-gray-800 border border-gray-600 rounded px-2 py-1 text-xs text-white focus:border-violet-500 focus:outline-none ${className}`}
+            onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') cancel.current = true;
+                if (e.key === 'Escape' || e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                }
+            }}
+            className={`bg-gray-800 border border-gray-600 rounded px-2 py-1 text-xs text-white focus:border-violet-500 aria-invalid:border-rose-400 focus:outline-none ${className}`}
         />
     );
 }
@@ -320,23 +331,14 @@ function ParentingSection() {
 // ===== 機關定義 =====
 
 // target 編碼:'null:{id}' 或 'object:{id}:{instanceIndex}'
-function encodeTarget(rig: Pick<RigControl, 'targetType' | 'targetId' | 'instanceIndex'>): string {
-    return rig.targetType === 'null'
-        ? `null:${rig.targetId}`
-        : `object:${rig.targetId}:${rig.instanceIndex ?? 0}`;
-}
-
 function decodeTarget(key: string): Pick<RigControl, 'targetType' | 'targetId' | 'instanceIndex'> | null {
-    const parts = key.split(':');
-    if (parts[0] === 'null' && parts[1]) return { targetType: 'null', targetId: parts[1], instanceIndex: 0 };
-    if (parts[0] === 'object' && parts[1]) return { targetType: 'object', targetId: parts[1], instanceIndex: parseInt(parts[2] ?? '0', 10) || 0 };
+    if (key.startsWith('null:') && key.length > 5) return { targetType: 'null', targetId: key.slice(5), instanceIndex: 0 };
+    const object = /^object:(.+):(\d+)$/.exec(key);
+    if (object) return { targetType: 'object', targetId: object[1], instanceIndex: Number(object[2]) };
     return null;
 }
 
 function RigsSection() {
-    // 雙擊數值直接鍵入(超界自動鎖 min/max)
-    const [editingValueId, setEditingValueId] = useState<string | null>(null);
-    const [editingValueText, setEditingValueText] = useState('');
     const nulls = useStore((s) => s.nulls);
     const stageObjects = useStore((s) => s.stageObjects);
     const rigs = useStore((s) => s.rigs);
@@ -370,9 +372,15 @@ function RigsSection() {
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const deleteTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+    useEffect(() => () => {
+        if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+    }, []);
+
     const handleLongPressStart = (id: string) => {
+        if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
         setDeletingId(id);
         deleteTimerRef.current = setTimeout(() => {
+            deleteTimerRef.current = null;
             removeRig(id);
             setDeletingId(null);
         }, 800);
@@ -391,7 +399,7 @@ function RigsSection() {
             return n ? `◇ ${n.name}` : '⚠️ 目標已刪除';
         }
         const o = stageObjects.find(o => o.id === rig.targetId);
-        if (!o) return '⚠️ 目標已刪除';
+        if (!o || !validRigTarget(rig, nulls, stageObjects)) return '⚠️ 目標已刪除';
         const idx = o.instances.length > 1 ? ` #${(rig.instanceIndex ?? 0) + 1}` : '';
         return `${getObjectLabel(o)}${idx}`;
     };
@@ -399,7 +407,7 @@ function RigsSection() {
     const handleSubmit = () => {
         const target = decodeTarget(targetKey);
         if (!name.trim()) { setFormError('請輸入機關名稱'); return; }
-        if (!target) { setFormError('請選擇目標'); return; }
+        if (!target || !validRigTarget(target, nulls, stageObjects)) { setFormError('請選擇有效的機關目標'); return; }
 
         const isVis = type === 'visibility';
         if (!isVis) {
@@ -464,7 +472,7 @@ function RigsSection() {
                     />
 
                     <select
-                        value={targetKey}
+                        aria-label="新機關目標" value={targetKey}
                         onChange={(e) => setTargetKey(e.target.value)}
                         className="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1.5 text-xs text-white focus:border-violet-500 focus:outline-none"
                     >
@@ -589,15 +597,15 @@ function RigsSection() {
                         <div className="flex items-center gap-1">
                             <div className="flex-1 min-w-0">
                                 <span className="text-[10px] text-gray-500 block">下限 ({unit(type)})</span>
-                                <NumberField value={min} onCommit={setMin} className="w-full" />
+                                <NumberField value={min} label="新機關下限" onCommit={setMin} className="w-full" />
                             </div>
                             <div className="flex-1 min-w-0">
                                 <span className="text-[10px] text-gray-500 block">上限 ({unit(type)})</span>
-                                <NumberField value={max} onCommit={setMax} className="w-full" />
+                                <NumberField value={max} label="新機關上限" onCommit={setMax} className="w-full" />
                             </div>
                             <div className="flex-1 min-w-0">
                                 <span className="text-[10px] text-gray-500 block">預設值</span>
-                                <NumberField value={defaultValue} onCommit={setDefaultValue} className="w-full" />
+                                <NumberField value={defaultValue} label="新機關預設" onCommit={setDefaultValue} className="w-full" />
                             </div>
                         </div>
                     )}
@@ -619,7 +627,7 @@ function RigsSection() {
             )}
 
             {rigs.map((rig, index) => {
-                const value = rigValues[rig.id] ?? rig.defaultValue;
+                const value = rigValue(rig, rigValues[rig.id]);
                 const isDeleting = deletingId === rig.id;
                 const rgb = rigColorRgb(rig.color);
                 const isVis = rig.type === 'visibility';
@@ -627,32 +635,41 @@ function RigsSection() {
                 return (
                     <div
                         key={rig.id}
-                        draggable
-                        onDragStart={() => setDragIndex(index)}
-                        onDragOver={(e) => { e.preventDefault(); setOverIndex(index); }}
-                        onDragEnd={() => {
-                            if (dragIndex !== null && overIndex !== null && dragIndex !== overIndex) {
-                                reorderRigs(dragIndex, overIndex);
-                            }
+                        onDragOver={e => {
+                            if (dragIndex === null) return;
+                            e.preventDefault();
+                            setOverIndex(index);
+                        }}
+                        onDrop={e => {
+                            if (dragIndex === null) return;
+                            e.preventDefault();
+                            reorderRigs(dragIndex, index);
                             setDragIndex(null); setOverIndex(null);
                         }}
-                        className={`bg-gray-800 rounded p-2 space-y-1.5 border-l-[3px] cursor-grab active:cursor-grabbing ${isDeleting ? 'ring-1 ring-red-500' : ''} ${isDragOver ? 'ring-1 ring-violet-400' : ''}`}
+                        className={`bg-gray-800 rounded p-2 space-y-1.5 border-l-[3px] ${isDeleting ? 'ring-1 ring-red-500' : ''} ${isDragOver ? 'ring-1 ring-violet-400' : ''}`}
                         style={{ borderLeftColor: `rgba(${rgb}, 0.6)`, background: `rgba(${rgb}, 0.08)` }}
                     >
                         <div className="flex items-center gap-2">
-                            <span className="text-gray-600 text-xs flex-shrink-0 select-none" title="拖拉排序">⠿</span>
+                            <span draggable className="text-gray-500 text-xs flex-shrink-0 select-none cursor-grab active:cursor-grabbing" title="拖拉排序"
+                                onDragStart={e => {
+                                    e.dataTransfer.effectAllowed = 'move';
+                                    e.dataTransfer.setData('text/plain', rig.id);
+                                    setDragIndex(index);
+                                }}
+                                onDragEnd={() => { setDragIndex(null); setOverIndex(null); }}>⠿</span>
                             <input
                                 type="text"
-                                value={rig.name}
+                                aria-label="機關名稱" value={rig.name}
                                 onChange={(e) => updateRig(rig.id, { name: e.target.value })}
                                 className="flex-1 min-w-0 bg-gray-900 border border-gray-600 rounded px-2 py-1 text-xs text-white focus:border-violet-500 focus:outline-none"
                             />
                             <button
-                                onMouseDown={() => handleLongPressStart(rig.id)}
-                                onMouseUp={handleLongPressEnd}
-                                onMouseLeave={handleLongPressEnd}
-                                onTouchStart={() => handleLongPressStart(rig.id)}
-                                onTouchEnd={handleLongPressEnd}
+                                onPointerDown={e => { if (e.isPrimary && e.button === 0) handleLongPressStart(rig.id); }}
+                                onPointerUp={handleLongPressEnd}
+                                onPointerLeave={handleLongPressEnd}
+                                onPointerCancel={handleLongPressEnd}
+                                onLostPointerCapture={handleLongPressEnd}
+                                onContextMenu={e => e.preventDefault()}
                                 className={`text-xs px-2 py-1 rounded flex-shrink-0 transition-all ${isDeleting ? 'bg-red-600 text-white scale-110' : 'bg-red-900/40 text-red-400 hover:text-red-300'}`}
                                 title="長按刪除"
                             >
@@ -708,45 +725,16 @@ function RigsSection() {
                         ) : (
                             <div className="flex items-center gap-2">
                                 <input
-                                    type="range"
-                                    min={rig.min}
-                                    max={rig.max}
-                                    step={getRigStep(rig.type)}
+                                    type="range" aria-label={rig.name}
+                                    min={Math.min(rig.min, rig.max)}
+                                    max={Math.max(rig.min, rig.max)}
+                                    step={rigSliderStep(rig)}
                                     value={value}
                                     onChange={(e) => setRigValue(rig.id, parseFloat(e.target.value))}
                                     className="flex-1"
                                     style={{ accentColor: `rgba(${rgb}, 0.9)` }}
                                 />
-                                {editingValueId === rig.id ? (
-                                    <input
-                                        autoFocus
-                                        type="text"
-                                        inputMode="decimal"
-                                        value={editingValueText}
-                                        onChange={(e) => setEditingValueText(e.target.value)}
-                                        onFocus={(e) => e.target.select()}
-                                        onBlur={() => {
-                                            const v = parseFloat(editingValueText);
-                                            if (Number.isFinite(v)) setRigValue(rig.id, Math.min(Math.max(v, rig.min), rig.max));
-                                            setEditingValueId(null);
-                                        }}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                                            if (e.key === 'Escape') setEditingValueId(null);
-                                        }}
-                                        className="w-16 text-xs font-mono bg-gray-900 border rounded px-1 py-0 text-right flex-shrink-0 focus:outline-none"
-                                        style={{ color: `rgba(${rgb}, 1)`, borderColor: `rgba(${rgb}, 0.6)` }}
-                                    />
-                                ) : (
-                                    <span
-                                        className="text-xs w-16 text-right flex-shrink-0 font-mono cursor-text"
-                                        style={{ color: `rgba(${rgb}, 1)` }}
-                                        onDoubleClick={() => { setEditingValueId(rig.id); setEditingValueText(String(value)); }}
-                                        title="雙擊輸入數值"
-                                    >
-                                        {value.toFixed(rig.type === 'translation' ? 2 : 0)}{unit(rig.type)}
-                                    </span>
-                                )}
+                                <RigValueField rig={rig} value={value} color={`rgba(${rgb}, 1)`} />
                             </div>
                         )}
 
@@ -754,21 +742,21 @@ function RigsSection() {
                         {!isVis && (
                         <div className="flex items-center gap-1">
                             <NumberField
-                                value={rig.min}
+                                value={rig.min} label={rig.name + ' 下限'} validate={n => n < rig.max}
                                 onCommit={(v) => updateRig(rig.id, { min: v })}
                                 className="w-full min-w-0"
                                 placeholder="min"
                             />
                             <span className="text-gray-600 text-xs">~</span>
                             <NumberField
-                                value={rig.max}
+                                value={rig.max} label={rig.name + ' 上限'} validate={n => n > rig.min}
                                 onCommit={(v) => updateRig(rig.id, { max: v })}
                                 className="w-full min-w-0"
                                 placeholder="max"
                             />
                             <span className="text-[10px] text-gray-500 flex-shrink-0">預設</span>
                             <NumberField
-                                value={rig.defaultValue}
+                                value={rig.defaultValue} label={rig.name + ' 預設'}
                                 onCommit={(v) => updateRig(rig.id, { defaultValue: Math.min(Math.max(v, rig.min), rig.max) })}
                                 className="w-full min-w-0"
                             />

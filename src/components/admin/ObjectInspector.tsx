@@ -1,9 +1,9 @@
 'use client';
 
+import { isSelfOrDescendant } from '@/lib/rig-utils';
 import { getObjectDisplayName } from '@/lib/object-utils';
 import { MaterialPanel } from './MaterialPanel';
 import { useStore, StageObject } from '@/store/useStore';
-import { useState, useEffect } from 'react';
 
 // Type label mapping for display names
 const typeLabels: Record<string, string> = {
@@ -38,10 +38,11 @@ function LinkToParentDropdown({
     currentParentId?: string;
 }) {
     const linkObject = useStore((state) => state.linkObject);
+    const pivot = useStore(state => state.nulls.find(n => n.id === currentParentId));
 
     // Filter out self and already-linked children to prevent circular dependencies
     const availableParents = stageObjects.filter(obj =>
-        obj.id !== selectedObjectId && obj.parentId !== selectedObjectId
+        !isSelfOrDescendant(stageObjects, selectedObjectId, obj.id)
     );
 
     const handleChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -58,6 +59,7 @@ function LinkToParentDropdown({
                 className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white focus:border-violet-500 outline-none"
             >
                 <option value="">無 (None)</option>
+                {pivot && <option value={pivot.id}>{pivot.name} (Null)</option>}
                 {availableParents.map(obj => (
                     <option key={obj.id} value={obj.id}>
                         {getObjectName(obj)}

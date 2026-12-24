@@ -6,6 +6,8 @@ import { useStore } from '@/store/useStore';
 
 const Field = createContext<LedField | null>(null);
 
+export function useLedField() { return useContext(Field); }
+
 export function LedFieldProvider({ children }: { children: ReactNode }) {
     const field = useMemo(() => new LedField(), []);
     const intensity = useStore((s) => s.ledSpillIntensity);
@@ -14,7 +16,7 @@ export function LedFieldProvider({ children }: { children: ReactNode }) {
         invalidate();
     }, [invalidate, intensity]);
     useEffect(() => () => field.dispose(), [field]);
-    useFrame(({ gl }) => field.update(gl, intensity));
+    useFrame(({ gl }) => field.update(gl, intensity), -1);
     return <Field.Provider value={field}>{children}</Field.Provider>;
 }
 

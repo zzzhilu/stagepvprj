@@ -4,10 +4,9 @@ import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
-import { CONCERT_LIGHTS, DEFAULT_SPILL } from '@/lib/stage-lighting';
+import { beginStageSession } from '@/lib/stage-project';
 import ClientControls from '@/components/client/ClientControls';
 import { VideoControls } from '@/components/client/VideoControls';
-import { ViewSwitcher } from '@/components/client/ViewSwitcher';
 import { BottomLeftPanel } from '@/components/client/BottomLeftPanel';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ClientUploader } from '@/components/client/ClientUploader';
@@ -30,51 +29,45 @@ function SimulationContent() {
     useEffect(() => {
         if (!projectId) return;
 
+        const session = beginStageSession(projectId);
         async function load() {
             setLoading(true, '正在載入雲端專案...');
             try {
                 const { ProjectService } = await import('@/lib/project-service');
+                if (!session.current()) return;
                 const project = await ProjectService.loadProject(projectId!);
+                if (!session.current()) return;
 
                 if (project) {
-                    loadState({
-                        stageObjects: project.stageObjects || [],
-                        views: project.views || [],
-                        contentTextures: project.contentTextures || [],
-                        activeViewId: project.activeViewId || null,
-                        activeContentId: project.activeContentId || null,
-                        // 機關系統(舊專案無此欄位 → fallback 空陣列)
-                        nulls: project.nulls || [],
-                        rigs: project.rigs || [],
-                        rigValues: {}, // 客戶端從各機關的 defaultValue 開始
-                        ambientIntensity: project.ambientIntensity ?? CONCERT_LIGHTS.ambientIntensity,
-                        directionalIntensity: project.directionalIntensity ?? CONCERT_LIGHTS.directionalIntensity,
-                        envIntensity: project.envIntensity ?? CONCERT_LIGHTS.envIntensity,
-                        ledSpillIntensity: project.ledSpillIntensity ?? DEFAULT_SPILL,
-                    });
+                    loadState(session.restore(project, 'client'));
                     console.log('Project loaded successfully:', project.name);
                 } else {
                     alert('找不到此專案或已被刪除');
                 }
             } catch (error) {
+                if (!session.current()) return;
                 console.error('Failed to load project:', error);
                 alert('載入專案失敗');
             } finally {
-                setLoading(false);
+                if (session.current()) setLoading(false);
             }
         }
 
         load();
+        return () => {
+            if (session.current()) setLoading(false);
+            session.close();
+        };
     }, [projectId, setLoading, loadState]);
 
     // Simulation page is always in "share mode" - no admin access
     return (
-        <main className="relative w-full h-full">
+        <main className="stage-simulation relative w-full h-full">
             {/* Project Name Display */}
             {projectName && (
-                <div className="absolute top-4 left-4 z-50 pointer-events-none">
+                <div className="absolute top-16 left-4 z-30 pointer-events-none max-w-[75vw] truncate">
                     <div className="bg-black/60 backdrop-blur-sm px-4 py-2 rounded-lg border border-white/10">
-                        <span className="text-white font-semibold">{decodeURIComponent(projectName)}</span>
+                        <span className="text-white font-semibold">{projectName}</span>
                     </div>
                 </div>
             )}

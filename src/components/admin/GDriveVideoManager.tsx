@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { matchCueForFilename } from '@/lib/cue-match';
-import { useStore } from '@/store/useStore';
-import { resolveGDriveUrl } from '@/lib/gdrive-direct';
+import { useState } from 'react';
+import { parseDriveFolderUrl, syncGDriveFolder } from '@/lib/gdrive-sync';
+import { useStore, type GDriveVideo } from '@/store/useStore';
+import { playGDriveVideo } from '@/lib/client-playback';
+import { stageSessionId } from '@/lib/stage-project';
 
 export function GDriveVideoManager({ projectId, onSave }: { projectId: string; onSave?: () => void }) {
     const [folderIdInput, setFolderIdInput] = useState('');
@@ -12,94 +13,36 @@ export function GDriveVideoManager({ projectId, onSave }: { projectId: string; o
     const [copiedId, setCopiedId] = useState<string | null>(null);
 
     const gdriveFolders = useStore(state => state.gdriveFolders);
-    const setGDriveFolder = useStore(state => state.setGDriveFolder);
     const gdriveVideos = useStore(state => state.gdriveVideos);
     const setGDriveVideos = useStore(state => state.setGDriveVideos);
     const cues = useStore((state) => state.cues);
     const ledLayouts = useStore(state => state.ledLayouts);
-    const contentTextures = useStore((state) => state.contentTextures);
-    const addContentTexture = useStore((state) => state.addContentTexture);
-    const setActiveContent = useStore((state) => state.setActiveContent);
-    const applyCue = useStore((state) => state.applyCue);
-    const setVideoPlaying = useStore((state) => state.setVideoPlaying);
-
     const currentFolderId = gdriveFolders[projectId] || '';
 
     // Filter videos that belong to this project's current folder ID
     const projectVideos = gdriveVideos.filter(v => v.folderId === currentFolderId);
 
     const handleSync = async (isAuto = false) => {
-        const targetFolderId = folderIdInput.trim() || currentFolderId;
+        const targetFolderId = parseDriveFolderUrl(folderIdInput) || folderIdInput.trim() || currentFolderId;
         if (!targetFolderId) return;
-
+        const session = stageSessionId();
         if (!isAuto) setIsSyncing(true);
         try {
-            // First, save the folder mapping
-            if (!isAuto && folderIdInput.trim()) {
-                setGDriveFolder(projectId, targetFolderId);
-            }
-
-            // Next, fetch videos exactly in this folder
-            const res = await fetch(`/api/drive/sync?folderId=${targetFolderId}`);
-            if (!res.ok) {
-                const data = await res.json();
-                throw new Error(data.error || 'Sync failed');
-            }
-
-            const data = await res.json();
-            
-            // Get the latest state to avoid stale closures in setInterval
-            const currentState = useStore.getState();
-            const currentGDriveVideos = currentState.gdriveVideos || [];
-            const currentCues = currentState.cues || [];
-            const currentProjectVideos = currentGDriveVideos.filter(v => v.folderId === currentFolderId);
-            
-            // Merge videos while keeping ALL cues and settings configured previously
-            const newVideos = data.videos.map((vid: any) => {
-                const existing = currentProjectVideos.find((p: any) => p.driveFileId === vid.id);
-                
-                const autoCueId = matchCueForFilename(vid.name, currentCues);
-
-                if (existing) {
-                    // Retain all existing attributes (like id, cueId, etc.) and just update basic info
-                    return {
-                        ...existing,
-                        cueId: existing.cueId || autoCueId,
-                        filename: vid.name,
-                        thumbnail_url: vid.thumbnail_url,
-                        size: vid.size
-                    };
-                }
-
-                // Completely new file
-                return {
-                    id: Math.random().toString(36).substring(2, 9),
-                    driveFileId: vid.id,
-                    filename: vid.name,
-                    thumbnail_url: vid.thumbnail_url,
-                    uploadedAt: new Date(vid.createdTime).getTime(),
-                    size: vid.size,
-                    folderId: targetFolderId,
-                    cueId: autoCueId,
-                };
-            });
-
-            // Update store
-            // Replace only the videos belonging to this folder, keep others
-            const otherVideos = currentGDriveVideos.filter((v: any) => v.folderId !== targetFolderId);
-            currentState.setGDriveVideos([...otherVideos, ...newVideos]);
-
+            const result = await syncGDriveFolder(projectId, targetFolderId, { manual: !isAuto });
+            if (!result || result.session !== stageSessionId()) return;
+            const newVideos = result.videos;
+            setLastSync(Date.now());
             if (onSave && !isAuto) onSave();
             if (!isAuto) {
                 alert('Google Drive 同步完成！共找到 ' + newVideos.length + ' 個影片。');
             }
-        } catch (error: any) {
+        } catch (error) {
+            if (session !== stageSessionId()) return;
             console.error('GDrive Sync Error:', error);
             if (!isAuto) {
-                alert('同步失敗: ' + error.message);
+                alert('同步失敗。' + (error instanceof Error ? error.message : String(error)));
             }
         } finally {
-            setLastSync(Date.now());
             if (!isAuto) setIsSyncing(false);
         }
     };
@@ -114,13 +57,13 @@ export function GDriveVideoManager({ projectId, onSave }: { projectId: string; o
 
     // 手動指定影片的 UV 排列(覆蓋檔名自動偵測;''=自動、'__default__'=強制預設 UV)
     const updateLayoutId = (videoId: string, layoutId: string | undefined) => {
-        const updated = gdriveVideos.map((v: any) =>
+        const updated = gdriveVideos.map(v =>
             v.id === videoId ? { ...v, layoutId } : v
         );
         setGDriveVideos(updated);
     };
 
-    const handleShare = (video: any) => {
+    const handleShare = (video: GDriveVideo) => {
         // 用 driveFileId(Google Drive 永久檔案 ID)作為連結參數:
         // 重新同步/更換資料夾後隨機 id 會變,但 driveFileId 不變 → 連結永久有效
         const shareUrl = `${window.location.origin}/share/${projectId}?video=${video.driveFileId || video.id}`;
@@ -131,53 +74,7 @@ export function GDriveVideoManager({ projectId, onSave }: { projectId: string; o
 
 
 
-    const handlePlay = async (video: any) => {
-        const ext = video.filename.split('.').pop()?.toLowerCase() || '';
-        let resolvedType: 'image' | 'video' | 'gif' = 'video';
-        if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
-            resolvedType = 'image';
-        } else if (ext === 'gif') {
-            resolvedType = 'gif';
-        }
-
-        // Resolve GDrive URL directly (bypasses Vercel bandwidth)
-        let filePath: string;
-        try {
-            filePath = await resolveGDriveUrl(video.driveFileId);
-        } catch {
-            filePath = `/api/drive/stream/${video.driveFileId}`;
-        }
-
-        const texture = {
-            id: video.id,
-            name: video.filename,
-            file_path: filePath,
-            type: resolvedType,
-        };
-
-        // Always update the texture with the latest direct URL
-        let existing = contentTextures.find(t => t.id === video.id);
-        if (existing) {
-            // Update existing texture's file_path
-            const updated = contentTextures.map(t =>
-                t.id === video.id ? { ...t, file_path: filePath } : t
-            );
-            useStore.getState().setContentTextures(updated);
-        } else {
-            addContentTexture(texture);
-        }
-
-        setActiveContent(video.id);
-
-        // For video types, ensure video starts playing
-        if (!['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
-            setVideoPlaying(true);
-        }
-
-        if (video.cueId) {
-            applyCue(video.cueId);
-        }
-    };
+    const handlePlay = (video: typeof gdriveVideos[number]) => playGDriveVideo(video, { keepLibrary: true });
 
     const handleSharePlaylist = () => {
         const shareUrl = `${window.location.origin}/share/${projectId}?playlist=gdrive`;
@@ -294,7 +191,7 @@ export function GDriveVideoManager({ projectId, onSave }: { projectId: string; o
                                         >
                                             <option value="">UV: 自動(檔名)</option>
                                             <option value="__default__">UV: 預設</option>
-                                            {ledLayouts.map((l: any) => (
+                                            {ledLayouts.map(l => (
                                                 <option key={l.id} value={l.id}>
                                                     UV: {l.name}
                                                 </option>

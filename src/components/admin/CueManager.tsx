@@ -1,7 +1,7 @@
 'use client';
 
 import { useStore } from '@/store/useStore';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 
 export default function CueManager() {
     const cues = useStore((state) => state.cues);
@@ -18,50 +18,22 @@ export default function CueManager() {
     const [editingName, setEditingName] = useState('');
 
     // Auto-Play State
-    const [isPlaying, setIsPlaying] = useState(false);
-    const [currentPlayIndex, setCurrentPlayIndex] = useState(0);
-    const playIntervalRef = useRef<NodeJS.Timeout | null>(null);
-    const CUE_HOLD_DURATION = 3000; // 3 seconds per cue (includes transition time)
-
-    // Auto-Play Logic
+    const [playingId, setPlayingId] = useState<string | null>(null);
+    const currentPlayIndex = cues.findIndex(c => c.id === playingId);
+    const isPlaying = currentPlayIndex !== -1;
     useEffect(() => {
-        if (isPlaying && cues.length > 0) {
-            // Apply current cue
-            applyCue(cues[currentPlayIndex].id);
+        if (!playingId || !isPlaying) return;
+        applyCue(playingId);
+        const timer = setTimeout(() => {
+            const live = useStore.getState().cues;
+            const index = live.findIndex(c => c.id === playingId);
+            setPlayingId(index >= 0 ? live[index+1]?.id ?? null : null);
+        }, 3000);
+        return () => clearTimeout(timer);
+    }, [isPlaying, playingId, applyCue]);
 
-            // Schedule next cue
-            playIntervalRef.current = setTimeout(() => {
-                const nextIndex = currentPlayIndex + 1;
-                if (nextIndex < cues.length) {
-                    setCurrentPlayIndex(nextIndex);
-                } else {
-                    // Reached end, stop playback
-                    setIsPlaying(false);
-                    setCurrentPlayIndex(0);
-                }
-            }, CUE_HOLD_DURATION);
-        }
-
-        return () => {
-            if (playIntervalRef.current) {
-                clearTimeout(playIntervalRef.current);
-            }
-        };
-    }, [isPlaying, currentPlayIndex, cues, applyCue]);
-
-    const handlePlay = () => {
-        if (cues.length === 0) return;
-        setCurrentPlayIndex(0);
-        setIsPlaying(true);
-    };
-
-    const handleStop = () => {
-        setIsPlaying(false);
-        setCurrentPlayIndex(0);
-        if (playIntervalRef.current) {
-            clearTimeout(playIntervalRef.current);
-        }
-    };
+    const handlePlay = () => setPlayingId(cues[0]?.id ?? null);
+    const handleStop = () => setPlayingId(null);
 
     const handleCreate = () => {
         if (!newCueName.trim()) return;
@@ -88,6 +60,7 @@ export default function CueManager() {
 
     const handleDelete = (id: string, name: string) => {
         if (!confirm(`確定要刪除「${name}」嗎？`)) return;
+        if (isPlaying) handleStop();
         removeCue(id);
     };
 
@@ -167,7 +140,7 @@ export default function CueManager() {
                     >
                         <div
                             className="flex justify-between items-center cursor-pointer mb-2"
-                            onClick={() => applyCue(cue.id)}
+                            onClick={() => { handleStop(); applyCue(cue.id); }}
                         >
                             <div className="flex items-center gap-2">
                                 <span className={`text-xs font-mono px-1.5 py-0.5 rounded ${index === 0 ? 'bg-yellow-600/30 text-yellow-400' : 'bg-gray-700 text-gray-400'

@@ -17,7 +17,7 @@ import { globalVideoElement } from './VideoManager';
  *   2) 半球光(hemisphere):全域環境染色,讓遠處桁架也吃到 LED 顏色
  * 兩者皆無幾何邊界,任何 LED 造型都成立。
  *
- * 成本:每 10 幀一次 1×1 drawImage,無額外場景渲染。僅完美渲染下啟用。
+ * 成本:播放時每秒約 6 次 1×1 drawImage,無額外場景渲染。僅完美渲染下啟用。
  */
 export function LedSpillLight() {
     const perfectRenderEnabled = useStore((s) => s.perfectRenderEnabled);
@@ -27,7 +27,9 @@ export function LedSpillLight() {
 
     const dirRef = useRef<THREE.DirectionalLight>(null);
     const hemiRef = useRef<THREE.HemisphereLight>(null);
-    const frameCount = useRef(0);
+    const lastSample = useRef(-Infinity);
+    const lastVideo = useRef<HTMLVideoElement | null>(null);
+    const lastTime = useRef(-1);
     const currentColor = useRef(new THREE.Color(0, 0, 0));
     const targetColor = useRef(new THREE.Color(0, 0, 0));
 
@@ -58,12 +60,18 @@ export function LedSpillLight() {
 
     const spillActive = perfectRenderEnabled && ledSpillIntensity > 0;
 
-    useFrame(() => {
+    useFrame((_, delta) => {
         if (!spillActive || !sampler?.ctx) return;
 
-        frameCount.current++;
-        if (frameCount.current % 10 === 0) {
-            const v = globalVideoElement;
+        const now = performance.now();
+        const v = globalVideoElement;
+        const paused = !v || v.paused;
+        const time = v && v.readyState >= 2 ? v.currentTime : -1;
+        if (v !== lastVideo.current || (time !== lastTime.current &&
+            (paused || lastTime.current < 0 || now - lastSample.current >= 150))) {
+            lastSample.current = now;
+            lastTime.current = time;
+            lastVideo.current = v;
             if (v && v.readyState >= 2 && v.videoWidth > 0) {
                 try {
                     sampler.ctx.drawImage(v, 0, 0, 1, 1);
@@ -77,7 +85,7 @@ export function LedSpillLight() {
             }
         }
 
-        currentColor.current.lerp(targetColor.current, 0.08);
+        currentColor.current.lerp(targetColor.current, paused ? 1 : 1 - Math.exp(-5 * delta));
         const lum = currentColor.current.r * 0.299 + currentColor.current.g * 0.587 + currentColor.current.b * 0.114;
 
         if (dirRef.current) {

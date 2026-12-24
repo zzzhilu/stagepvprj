@@ -62,14 +62,25 @@ with sync_playwright() as p:
                 return Array.from(px).slice(0,3);
             });
         }
+        let passes=0;
+        const render=gl.render.bind(gl);
+        gl.render=(what,camera)=>{ if(what!==scene) passes++; return render(what,camera); };
         const on=sample(1),off=sample(0);
+        for(let i=0; i<60; i++) {group.position.x=i*.01;field.update(gl,1);}
+        if(passes!==1) throw Error('still LED sampled '+passes+' times');
+        group.position.x=0;
         src.offset.x=.5;src.repeat.x=.5;
         const crop=sample(1);
+        if(passes!==2) throw Error('UV change ignored');
+        src.image.data.set([0,255,0,255],4);
+        src.needsUpdate=true;
+        const newFrame=sample(1);
+        if(passes!==3 || newFrame.some(px=>px[1]<=px[2])) throw Error('stale frame');
         group.visible=false;
         const hidden=sample(1);
         group.visible=true;
         release();
-        return {on,off,crop,hidden,disabled:sample(1)};
+        return {on,off,crop,hidden,newFrame,passes,disabled:sample(1)};
     }""")
     print(result)
     a,b = result['on']

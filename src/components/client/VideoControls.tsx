@@ -1,12 +1,15 @@
 'use client';
 
 import { useStore } from '@/store/useStore';
-import { globalVideoElement } from '../canvas/VideoManager';
-import { useRef, useEffect, useCallback, useState } from 'react';
+import { firstTimeline } from '@/lib/stage-timeline';
+import { globalVideoElement, getTimelineVideo } from '../canvas/VideoManager';
+import { currentVideoTexture, subscribeVideo } from '@/lib/stage-video';
+import { useRef, useEffect, useCallback, useState, useSyncExternalStore } from 'react';
 import { useRecorder, downloadRecording } from '@/hooks/useRecorder';
 
 // Global reference to canvas for recording
 let canvasRef: HTMLCanvasElement | null = null;
+export function getCanvasRef() { return canvasRef; }
 export function setCanvasRef(canvas: HTMLCanvasElement | null) {
     canvasRef = canvas;
 }
@@ -16,7 +19,9 @@ export function VideoControls() {
     const activeContentId = useStore((state) => state.activeContentId);
     const videoPlaying = useStore((state) => state.videoPlaying);
     const videoVolume = useStore((state) => state.videoVolume);
-    const [audioIssue, setAudioIssue] = useState(false);
+    const [audioIssue, setAudioIssue] = useState<string | null>(null);
+    const source = useSyncExternalStore(subscribeVideo, currentVideoTexture, () => null);
+    const currentMovie = source?.image as (HTMLVideoElement & { webkitAudioDecodedByteCount?: number; mozHasAudio?: boolean }) | undefined;
     const videoCurrentTime = useStore((state) => state.videoCurrentTime);
     const videoDuration = useStore((state) => state.videoDuration);
     const setVideoPlaying = useStore((state) => state.setVideoPlaying);
@@ -33,17 +38,18 @@ export function VideoControls() {
 
     const [isRecording, setIsRecording] = useState(false);
     const [recordingStatus, setRecordingStatus] = useState<string>('');
-    const [showRecordTooltip, setShowRecordTooltip] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [folded, setCollapsed] = useState(false);
+    const collapsed = folded && !isRecording;
+    const playerRef = useRef<HTMLDivElement>(null);
     const [audioUnlocked, setAudioUnlocked] = useState(false);
-    const [showUnmuteHint, setShowUnmuteHint] = useState(false);
     const collapseTimerRef = useRef<NodeJS.Timeout | null>(null);
     const videoEndedHandlerRef = useRef<(() => void) | null>(null);
     const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
     const isLongPressingRef = useRef(false);
 
     // Check if there's any video content (support both 'video' and 'r2_video')
-    const hasVideo = contentTextures.some(t => t.type === 'video' || t.type === 'r2_video');
+    const capturing = useStore(s => s.cameraStreamActive);
+    const hasVideo = !capturing && contentTextures.some(t => t.type === 'video' || t.type === 'r2_video');
 
     // Check if active content is a video (support both 'video' and 'r2_video')
     const activeContent = activeContentId
@@ -54,18 +60,32 @@ export function VideoControls() {
     const activeR2Video = activeContentId ? r2Videos.find(v => v.id === activeContentId) : null;
     const activeGDriveVideo = activeContentId ? gdriveVideos.find(v => v.id === activeContentId) : null;
     
-    const isVideoActive = 
-        activeContent?.type === 'video' || 
-        activeContent?.type === 'r2_video' || 
-        !!activeR2Video ||
-        !!activeGDriveVideo;
+    const isVideoActive = !capturing && (activeContent
+        ? activeContent.type === 'video' || activeContent.type === 'r2_video'
+        : !!activeR2Video || !!activeGDriveVideo);
 
-    const videoCues = activeContent?.timelineCues || activeR2Video?.timelineCues || activeGDriveVideo?.timelineCues || [];
+    const videoCues = firstTimeline(activeContent?.timelineCues, activeR2Video?.timelineCues, activeGDriveVideo?.timelineCues) ?? [];
 
+    // Let the original bottom-left panels clear the actual player height,
+    // including when recording status or translated controls change its size.
+    useEffect(() => {
+        const el = playerRef.current;
+        const root = el?.closest('main');
+        if (!el || !root || collapsed || !hasVideo || !isVideoActive) return;
+        const publish = () => root.style.setProperty('--stage-player-height', el.offsetHeight + 'px');
+        publish();
+        const observer = new ResizeObserver(publish);
+        observer.observe(el);
+        return () => {
+            observer.disconnect();
+            root.style.removeProperty('--stage-player-height');
+        };
+    }, [hasVideo, isVideoActive, collapsed]);
+
+    const showUnmuteHint = videoPlaying && !audioUnlocked && isVideoActive;
     // --- Click-to-unmute: show hint when video starts playing muted ---
     useEffect(() => {
         if (videoPlaying && !audioUnlocked && isVideoActive) {
-            setShowUnmuteHint(true);
 
             const handleUnmute = () => {
                 if (globalVideoElement) {
@@ -74,7 +94,6 @@ export function VideoControls() {
                 }
                 setVideoVolume(1);
                 setAudioUnlocked(true);
-                setShowUnmuteHint(false);
                 document.removeEventListener('click', handleUnmute);
                 document.removeEventListener('touchstart', handleUnmute);
             };
@@ -90,8 +109,6 @@ export function VideoControls() {
                 document.removeEventListener('click', handleUnmute);
                 document.removeEventListener('touchstart', handleUnmute);
             };
-        } else if (!videoPlaying) {
-            setShowUnmuteHint(false);
         }
     }, [videoPlaying, audioUnlocked, isVideoActive, setVideoVolume]);
 
@@ -110,6 +127,10 @@ export function VideoControls() {
         }, 5000);
     }, [clearCollapseTimer]);
 
+    useEffect(() => useStore.subscribe((s, prev) => {
+        if (s.activeContentId !== prev.activeContentId || (!s.videoPlaying && prev.videoPlaying)) setCollapsed(false);
+    }), []);
+
     // When video starts playing → start 5s collapse timer
     // When video pauses or stops → expand and clear timer
     useEffect(() => {
@@ -117,10 +138,9 @@ export function VideoControls() {
             startCollapseTimer();
         } else {
             clearCollapseTimer();
-            setCollapsed(false);
         }
         return clearCollapseTimer;
-    }, [videoPlaying, isRecording, startCollapseTimer, clearCollapseTimer]);
+    }, [videoPlaying, isRecording, activeContentId, startCollapseTimer, clearCollapseTimer]);
 
     // When user expands, restart the 5s timer if still playing
     const handleExpand = useCallback(() => {
@@ -275,28 +295,31 @@ export function VideoControls() {
     // Hide completely if no videos exist
     // 音軌格式偵測:播放 3 秒後若瀏覽器解不出任何音頻(常見:PCM/AC-3 音軌的 MP4)→ 提示檔案格式問題
     useEffect(() => {
-        setAudioIssue(false);
-        const v = globalVideoElement as any;
+        const v = currentMovie;
         if (!v || videoVolume === 0) return;
         const timer = setTimeout(() => {
             if (!v || v.paused || v.muted) return;
             const decoded = v.webkitAudioDecodedByteCount;
             const hasAudioFF = v.mozHasAudio;
-            if ((typeof decoded === 'number' && decoded === 0) || hasAudioFF === false) setAudioIssue(true);
+            if ((typeof decoded === 'number' && decoded === 0) || hasAudioFF === false) setAudioIssue(source?.uuid ?? null);
         }, 3000);
         return () => clearTimeout(timer);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [videoVolume, (globalVideoElement as any)?.src]);
+    }, [videoVolume, currentMovie, source]);
 
 
     if (!hasVideo) return null;
 
-    const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const time = parseFloat(e.target.value);
-        if (globalVideoElement) {
-            globalVideoElement.currentTime = time;
-        }
+    const seek = (seconds: number) => {
+        if (!activeContent || !Number.isFinite(seconds) || isRecording) return;
+        const video = getTimelineVideo(activeContent.id, activeContent.file_path);
+        if (!video || video.readyState < 1 || !Number.isFinite(video.duration)) return;
+        const time = Math.min(video.duration, Math.max(0, seconds));
+        // Publish the scrub immediately. Otherwise React restores the old,
+        // rounded range value and a trailing change event seeks backwards.
+        useStore.getState().setVideoCurrentTime(time);
+        if (video.currentTime !== time) video.currentTime = time;
     };
+    const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => seek(e.currentTarget.valueAsNumber);
 
     const handleCueTimelineClick = (e: React.MouseEvent<HTMLDivElement>) => {
         if (!activeContentId || mode !== 'admin') return;
@@ -323,9 +346,7 @@ export function VideoControls() {
         const clickX = e.clientX - rect.left;
         const ratio = clickX / rect.width;
         const seekTime = ratio * (videoDuration || 0);
-        if (globalVideoElement) {
-            globalVideoElement.currentTime = seekTime;
-        }
+        seek(seekTime);
     };
 
     const formatTime = (seconds: number) => {
@@ -339,7 +360,7 @@ export function VideoControls() {
     // Minimized state when image is selected
     if (!isVideoActive) {
         return (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/60 backdrop-blur-sm px-4 py-2 z-50 pointer-events-auto rounded-full border border-white/10 transition-all duration-300 ease-out">
+            <div className="stage-image-badge absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/60 backdrop-blur-sm px-4 py-2 z-50 pointer-events-auto rounded-full border border-white/10 transition-all duration-300 ease-out">
                 <div className="flex items-center gap-2 text-gray-400 text-sm">
                     <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
                         <path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
@@ -354,7 +375,11 @@ export function VideoControls() {
     if (collapsed) {
         return (
             <div
-                className="absolute bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-auto w-[500px] max-w-[85vw] cursor-pointer group transition-all duration-[800ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+                className="stage-video-mini absolute bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-auto w-[500px] max-w-[85vw] cursor-pointer group transition-all duration-[800ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+                aria-label="展開播放列" role="button" tabIndex={0}
+                onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleExpand(); }
+                }}
                 onClick={handleExpand}
             >
                 {/* Hover hint */}
@@ -384,7 +409,7 @@ export function VideoControls() {
     // --- Full controls when expanded ---
     return (
         <>
-        {audioIssue && (
+        {audioIssue && videoVolume > 0 && audioIssue === source?.uuid && (
             <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[95] pointer-events-none">
                 <div className="bg-amber-900/85 backdrop-blur border border-amber-500/40 text-amber-100 text-[11px] px-3 py-1.5 rounded-full shadow-lg">
                     🔇 此影片無聲音輸出:可能不含音軌,或音軌格式(如 PCM)不被瀏覽器支援 — 請以 AAC 音軌重新輸出
@@ -392,7 +417,8 @@ export function VideoControls() {
             </div>
         )}
         <div
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-sm p-4 z-50 pointer-events-auto rounded-xl border border-emerald-500/30 w-[600px] max-w-[90vw] transition-all duration-[800ms] ease-[cubic-bezier(0.4,0,0.2,1)] shadow-lg shadow-emerald-500/10"
+            ref={playerRef}
+            className="stage-video-controls absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-sm p-4 z-50 pointer-events-auto rounded-xl border border-emerald-500/30 w-[600px] max-w-[90vw] transition-all duration-[800ms] ease-[cubic-bezier(0.4,0,0.2,1)] shadow-lg shadow-emerald-500/10"
             onMouseEnter={clearCollapseTimer}
             onMouseLeave={() => { if (videoPlaying && !isRecording) startCollapseTimer(); }}
             onTouchStart={clearCollapseTimer}
@@ -435,9 +461,7 @@ export function VideoControls() {
                                             <div
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    if (globalVideoElement) {
-                                                        globalVideoElement.currentTime = cue.time;
-                                                    }
+                                                    seek(cue.time);
                                                 }}
                                                 onContextMenu={(e) => {
                                                     e.preventDefault();
@@ -453,8 +477,8 @@ export function VideoControls() {
                                                     const currentDuration = cue.duration || 0;
                                                     const res = prompt(`設定到此 Cue [${cueInfo?.name || '未知'}] 的變化時間 (秒):\n目前: ${currentDuration}秒\n設定為 0 表示瞬間切換`, currentDuration.toString());
                                                     if (res !== null) {
-                                                        const parsed = parseFloat(res);
-                                                        if (!isNaN(parsed) && parsed >= 0) {
+                                                        const parsed = Number(res);
+                                                        if (res.trim() && Number.isFinite(parsed) && parsed >= 0) {
                                                             updateTimelineCue(activeContentId!, cue.id, { duration: parsed });
                                                         }
                                                     }
@@ -478,11 +502,11 @@ export function VideoControls() {
                             {formatTime(videoCurrentTime)}
                         </span>
                     <input
-                        type="range"
+                        type="range" aria-label="影片進度"
                         min="0"
                         max={videoDuration || 0}
                         step="0.1"
-                        value={videoCurrentTime}
+                        value={Math.round(videoCurrentTime * 10) / 10}
                         onChange={handleSeek}
                         disabled={isRecording}
                         className="flex-1 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-emerald-500 disabled:opacity-50"
@@ -497,9 +521,10 @@ export function VideoControls() {
                 </div>
 
                 {/* Controls */}
-                <div className="flex items-center justify-center gap-4">
+                <div className="stage-transport flex items-center justify-center gap-4">
                     {/* Play/Pause Button */}
                     <button
+                        aria-label={isRecording ? '停止錄製' : videoPlaying ? '暫停影片' : '播放影片'}
                         onClick={handlePlayPause}
                         className={`w-12 h-12 flex items-center justify-center rounded-full transition-colors ${isRecording
                             ? 'bg-red-600 hover:bg-red-700'
@@ -534,10 +559,10 @@ export function VideoControls() {
                             </div>
                         )}
                         <button
+                            aria-label={videoVolume === 0 ? '開啟音量' : '靜音'}
                             onClick={() => {
                                 setVideoVolume(videoVolume === 0 ? 1 : 0);
                                 setAudioUnlocked(true);
-                                setShowUnmuteHint(false);
                                 if (globalVideoElement) {
                                     globalVideoElement.muted = videoVolume !== 0;
                                 }
@@ -555,7 +580,7 @@ export function VideoControls() {
                             )}
                         </button>
                         <input
-                            type="range"
+                            type="range" aria-label="影片音量"
                             min="0"
                             max="1"
                             step="0.05"
@@ -567,6 +592,15 @@ export function VideoControls() {
                             {Math.round(videoVolume * 100)}%
                         </span>
                     </div>
+                    {!isRecording && (
+                        <button type="button" aria-label="收合播放列" title="收合播放列"
+                            onClick={() => { clearCollapseTimer(); setCollapsed(true); }}
+                            className="h-9 w-9 shrink-0 rounded-full text-white/80 hover:bg-white/10 flex items-center justify-center">
+                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="m5 9 7 7 7-7" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                        </button>
+                    )}
                 </div>
             </div>
         </div>

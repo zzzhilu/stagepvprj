@@ -22,11 +22,10 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
     const triggerCapture = useStore((state) => state.triggerCapture);
 
     // Initial state based on prop
+    const toolbar = useStore(s => s.toolbarExpanded);
     const [collapsed, setCollapsed] = useState(defaultCollapsed);
     const [editingCueId, setEditingCueId] = useState<string | null>(null);
     const [editingCueName, setEditingCueName] = useState('');
-    const [editingViewId, setEditingViewId] = useState<string | null>(null);
-    const [editingViewName, setEditingViewName] = useState('');
     const setBottomPanelExpanded = useStore((state) => state.setBottomPanelExpanded);
 
     // 鏡射展開狀態到 store,供 RigPanel 收合按鈕對齊定位
@@ -52,14 +51,14 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
     const hasCues = cues.length > 0;
 
     // Don't render at all if no content
-    if (!hasViews && !hasCues) return null;
+    if (!hasViews && !hasCues && !clientEditMode) return null;
 
     return (
-        <div className="absolute bottom-4 left-4 z-40 pointer-events-auto" data-ui-element>
+        <div className="stage-views absolute bottom-4 left-4 z-40 pointer-events-auto" data-ui-element data-toolbar={toolbar} data-collapsed={collapsed}>
             <div className="flex items-end gap-1.5">
                 {/* Main Panel */}
                 {!collapsed && (
-                    <div className="bg-black/40 backdrop-blur-md rounded-xl border border-white/10 p-3 flex flex-col gap-3 animate-fade-in">
+                    <div className="stage-view-card bg-black/40 backdrop-blur-md rounded-xl border border-white/10 p-3 flex flex-col gap-3 animate-fade-in">
                         {/* Cues Section */}
                         {(hasCues || clientEditMode) && (
                             <div>
@@ -70,11 +69,12 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                             <input
                                                 key={cue.id}
                                                 autoFocus
-                                                value={editingCueName}
+                                                aria-label="Cue 名稱" value={editingCueName}
                                                 onChange={(e) => setEditingCueName(e.target.value)}
                                                 onBlur={() => { if (editingCueName.trim()) renameCue(cue.id, editingCueName.trim()); setEditingCueId(null); }}
                                                 onKeyDown={(e) => {
-                                                    if (e.key === 'Enter') { if (editingCueName.trim()) renameCue(cue.id, editingCueName.trim()); setEditingCueId(null); }
+                                                    if (e.nativeEvent.isComposing) return;
+                                                    if (e.key === 'Enter') e.currentTarget.blur();
                                                     if (e.key === 'Escape') setEditingCueId(null);
                                                 }}
                                                 className="h-8 w-20 px-2 rounded-lg text-xs bg-gray-900 border border-amber-500 text-white focus:outline-none"
@@ -157,6 +157,7 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                             {view.thumbnail_url ? (
                                                 <img
                                                     src={view.thumbnail_url}
+                                                    width={48} height={48} loading="lazy" decoding="async"
                                                     alt={view.name}
                                                     className="w-full h-full object-cover"
                                                 />
@@ -193,6 +194,7 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                         hover:bg-white/10 transition-all duration-200
                         ${collapsed ? 'mb-0' : 'mb-0'}
                     `}
+                    aria-expanded={!collapsed}
                     title={collapsed ? '展開面板' : '收合面板'}
                 >
                     {collapsed ? (

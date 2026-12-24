@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
 import { startLive, getClientId } from '@/lib/live-session';
 import { sha256Hex } from '@/lib/client-auth';
+import { stageSessionId } from '@/lib/stage-project';
 import { ProjectService } from '@/lib/project-service';
 
 /**
@@ -23,7 +24,8 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
     const [pw, setPw] = useState('');
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
-    const [savedAt, setSavedAt] = useState<string | null>(null);
+    const [saved, setSaved] = useState<{ cues: typeof cues; views: typeof views; time: string } | null>(null);
+    const savedAt = saved && saved.cues === cues && saved.views === views ? saved.time : null;
 
     const sessionKey = `stagepv_client_edit_${projectId}`;
 
@@ -41,7 +43,9 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
     if (!clientEditPasswordHash) return null;
 
     const handleVerify = async () => {
+        const owner = stageSessionId();
         const hash = await sha256Hex(pw);
+        if (owner !== stageSessionId() || clientEditPasswordHash !== useStore.getState().clientEditPasswordHash) return;
         if (hash === clientEditPasswordHash) {
             setClientEditMode(true);
             try { sessionStorage.setItem(sessionKey, hash); } catch {}
@@ -57,13 +61,15 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
     };
 
     const handleSave = async () => {
+        if (!clientEditMode || saving) return;
+        const owner = stageSessionId();
         setSaving(true);
         try {
             // 僅部分更新允許欄位,不覆蓋專案其他資料
-            await ProjectService.updateProject(projectId, { cues, views } as any);
-            setSavedAt(new Date().toLocaleTimeString());
-        } catch (e) {
-            alert('儲存失敗,請稍後再試');
+            await ProjectService.updateProject(projectId, { cues, views });
+            if (owner === stageSessionId()) setSaved({ cues, views, time: new Date().toLocaleTimeString() });
+        } catch {
+            if (owner === stageSessionId()) alert('儲存失敗,請稍後再試');
         } finally {
             setSaving(false);
         }
@@ -72,11 +78,11 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
     return (
         <>
             {/* 右上角齒輪(小) */}
-            <div className="absolute top-4 right-4 z-40 pointer-events-auto flex items-center gap-2" data-ui-element>
+            <div className="stage-edit-controls absolute top-4 right-4 z-40 pointer-events-auto flex items-center gap-2" data-ui-element>
                 {clientEditMode && (
                     <>
-                        <span className="text-[10px] text-amber-300 bg-black/60 backdrop-blur px-2 py-1 rounded-full border border-amber-400/30">
-                            ✏️ 編輯模式{savedAt ? ` · 已儲存 ${savedAt}` : ''}
+                        <span role="status" className="stage-edit-status text-[10px] text-amber-300 bg-black/60 backdrop-blur px-2 py-1 rounded-full border border-amber-400/30">
+                            ✏️ 編輯模式{savedAt ? ` · 已儲存 ${savedAt}` : saved ? ' · 尚未儲存' : ''}
                         </span>
                         <button
                             onClick={handleSave}
@@ -86,7 +92,9 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
                         <button
                             onClick={async () => {
                                 // 開播:寫入 session、收起編輯 UI 保持畫面精簡(驗證仍在 session,膠囊可隨時結束回來)
+                                const owner = stageSessionId();
                                 await startLive(projectId, getClientId());
+                                if (stageSessionId() !== owner) return;
                                 useStore.getState().setLiveRole('broadcasting');
                                 setClientEditMode(false);
                             }}
@@ -114,14 +122,14 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
             {/* 密碼 modal */}
             {showModal && (
                 <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowModal(false)}>
-                    <div className="bg-gray-900 border border-gray-700 rounded-xl p-5 w-72" onClick={e => e.stopPropagation()}>
+                    <div role="dialog" aria-label="客戶編輯模式" className="bg-gray-900 border border-gray-700 rounded-xl p-5 w-72 max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                         <h3 className="text-sm font-bold text-white mb-3">🔒 客戶編輯模式</h3>
                         <input
                             type="password"
                             autoFocus
                             value={pw}
                             onChange={(e) => { setPw(e.target.value); setError(''); }}
-                            onKeyDown={(e) => { if (e.key === 'Enter') handleVerify(); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && pw) handleVerify(); }}
                             placeholder="輸入編輯密碼"
                             className="w-full bg-gray-800 border border-gray-600 rounded px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none"
                         />

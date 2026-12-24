@@ -13,14 +13,14 @@ export default function ClientControls() {
 
     // Hide RenderModeSelector in video-progress and share pages
     const isVideoProgressPage = pathname.startsWith('/video-progress');
-    const isSharePage = pathname.startsWith('/share');
+    const isSharePage = pathname.startsWith('/share') || pathname === '/v2/client';
     const hideRenderModeSelector = isShareMode || isVideoProgressPage || isSharePage;
 
     return (
         <>
             {/* Render Mode Selector - Top Left (Hidden in share mode, video-progress, and share pages) */}
             {!hideRenderModeSelector && (
-                <div className="absolute top-4 left-4 pointer-events-auto z-40">
+                <div className="stage-modes absolute top-4 left-4 pointer-events-auto z-40">
                     <RenderModeSelector />
                 </div>
             )}

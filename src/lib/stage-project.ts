@@ -1,0 +1,162 @@
+import type { ProjectState } from './project-service';
+import { cancelRigAnimation, getProjectStateDefaults, isSamplingTimeline, previewLocalScene, useStore, type PaperFigure } from '@/store/useStore';
+
+type State = ReturnType<typeof useStore.getState>;
+type Field = keyof State & keyof ProjectState;
+const reviewFields = [
+    'stageObjects', 'views', 'contentTextures', 'activeViewId', 'activeContentId', 'cues',
+    'r2Videos', 'videoFolders', 'gdriveVideos', 'ledLayouts', 'activeLedLayoutId', 'gdriveFolders',
+    'floorPlanTextureUrl', 'ambientIntensity', 'directionalIntensity', 'bloomIntensity', 'bloomThreshold',
+    'perfectRenderEnabled', 'envPreset', 'envIntensity', 'contactShadow', 'toneMapping', 'spotLights',
+    'reflectionMirror', 'reflectionBlur', 'reflectionMetalness',
+] as const satisfies readonly Field[];
+const editorFields = [
+    ...reviewFields, 'defaultContentId', 'screenCropRatio', 'clientEditPasswordHash', 'liteModeKeepIds',
+    'mainLightAzimuth', 'mainLightElevation', 'perfectLightScale', 'liteModeDefault', 'ledSpillIntensity', 'nulls', 'rigs', 'stageLights',
+] as const satisfies readonly Field[];
+
+export function restoreStageProject(data: ProjectState, mode: State['mode']) {
+    const base = getProjectStateDefaults();
+    // Only import project fields. Keep false, zero, empty arrays and nullable IDs intact.
+    for (const key of editorFields) {
+        const value = data[key];
+        if (value === undefined || (value === null && base[key] !== null)) continue;
+        if (Array.isArray(base[key]) && !Array.isArray(value)) throw new Error('Invalid project field ' + key);
+        Object.assign(base, { [key]: value });
+    }
+    // Explicitly empty stageLights wins over historical spotlight defaults.
+    if (data.stageLights === undefined && data.spotLights?.length) {
+        base.stageLights = data.spotLights.map((spot, i) => ({
+            ...spot, id: 'legacy_spot_' + i, type: 'spot', rotation: [0,0,0], penumbra: .8,
+        }));
+    }
+    base.mode = mode;
+    base.liteMode = base.liteModeDefault;
+    if (mode === 'client' && data.defaultContentId && base.contentTextures?.some(t => t.id === data.defaultContentId)) {
+        base.activeContentId = data.defaultContentId;
+    }
+    return base;
+}
+
+// At most one route may own the shared store, including while data is resolving.
+// A stale URL resolver, save callback or slow Firestore read cannot claim a new route.
+let generation = 0;
+let closeViewer: (() => void) | undefined;
+function localFigures(key: string): PaperFigure[] {
+    try {
+        const saved = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(saved)) return saved.filter(p => p && typeof p.id === 'string' &&
+            typeof p.color === 'string' && Number.isFinite(p.scale) && Array.isArray(p.position) &&
+            p.position.length === 3 && p.position.every(Number.isFinite));
+    } catch { /* Private browsing or a corrupt entry must not block the scene. */ }
+    return [];
+}
+
+export function beginStageSession(viewerId?: string) {
+    const id = ++generation;
+    closeViewer?.();
+    closeViewer = undefined;
+    cancelRigAnimation();
+    const current = () => generation === id;
+    let figures: PaperFigure[] | undefined;
+    if (viewerId) {
+        // Viewing a shared project must never overwrite the editor's draft.
+        // Scale references are local to this viewer and this project only.
+        const key = 'stagepv:figures:' + viewerId;
+        figures = localFigures(key);
+        const restore = previewLocalScene({ mode: 'client', paperFigures: figures });
+        const off = useStore.subscribe(state => {
+            if (!current() || figures === state.paperFigures) return;
+            figures = state.paperFigures;
+            try {
+                if (figures.length) localStorage.setItem(key, JSON.stringify(figures));
+                else localStorage.removeItem(key);
+            } catch { /* Keep the references in memory when storage is full. */ }
+        });
+        closeViewer = () => { off(); restore(); };
+    }
+    return {
+        current,
+        restore(data: ProjectState, mode: State['mode']) {
+            const project = restoreStageProject(data, mode);
+            if (figures) project.paperFigures = figures;
+            return project;
+        },
+        close() {
+            if (!current()) return;
+            generation++;
+            cancelRigAnimation();
+            closeViewer?.();
+            closeViewer = undefined;
+        },
+    };
+}
+
+export function stageSessionId() { return generation; }
+
+type Patch = Partial<ProjectState>;
+type Options = {
+    review: boolean;
+    current: () => boolean;
+    write: (patch: Patch) => Promise<void>;
+    onError: (error: unknown) => void;
+    onSaved: () => void;
+    delay?: number;
+};
+
+// Attach only AFTER a successful load. Save only edits, never the load itself,
+// a slider position, a video frame, or untouched fields a collaborator may own.
+export function observeProjectEdits({ review, current, write, onError, onSaved, delay = 2000 }: Options) {
+    const fields = review ? reviewFields : editorFields;
+    let pending: Patch = {};
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    let writing = false;
+    let queued = false;
+    // Write through a single queue so a slow save can never finish after a
+    // newer one. A final flush on unmount only drains already captured fields.
+    async function drain() {
+        if (writing || !queued) return;
+        queued = false;
+        writing = true;
+        const patch = pending;
+        pending = {};
+        try {
+            await write(patch);
+            if (!disposed && current() && !Object.keys(pending).length) onSaved();
+        } catch (error) {
+            pending = { ...patch, ...pending };
+            if (!disposed && current()) onError(error);
+        } finally {
+            writing = false;
+            if (queued) void drain();
+        }
+    }
+    function flush() {
+        clearTimeout(timer);
+        if (disposed || !current() || !Object.keys(pending).length) return;
+        queued = true;
+        void drain();
+    }
+    const unsubscribe = useStore.subscribe((state, previous) => {
+        if (disposed || !current() || isSamplingTimeline()) return;
+        let changed = false;
+        for (const key of fields) {
+            if (state[key] === previous[key]) continue;
+            Object.assign(pending, { [key]: state[key] });
+            changed = true;
+        }
+        if (!changed) return;
+        clearTimeout(timer);
+        timer = setTimeout(flush, delay);
+    });
+    return {
+        flush,
+        dispose() {
+            unsubscribe();
+            flush();
+            disposed = true;
+            clearTimeout(timer);
+        },
+    };
+}
