@@ -157,8 +157,9 @@ function PairButton({ tool }: { tool: Tool }) {
     );
 }
 
-export function ModelShelf() {
+export function ModelShelf({ onOrchestra }: { onOrchestra?: () => void }) {
     const { tab, tool, repeat, track, size } = usePlot();
+    const section = sections[tab];
     const armed = tool?.action === 'add' ? kitId(tool.object.model_path) : undefined;
     return (
         <>
@@ -199,7 +200,7 @@ export function ModelShelf() {
                     連續放置
                 </label>
             </div>
-            {tab === 3 && (
+            {section.id === 'deck' && (
                 <>
                     <div className={css.sizes}>
                         {sizes.map(([w, h, d]) => (
@@ -224,8 +225,8 @@ export function ModelShelf() {
                     />
                 </>
             )}
-            <div className={css.cards} data-deck={tab === 3}>
-                {sections[tab].items.map((id) => (
+            <div className={css.cards} data-deck={section.id === 'deck'}>
+                {section.items.map((id) => (
                     <button
                         key={id}
                         aria-label={MODELS[id]}
@@ -240,13 +241,23 @@ export function ModelShelf() {
                     </button>
                 ))}
             </div>
-            {tab === 1 && tool && <PairButton tool={tool} />}
-            {tab === 1 && (
+            {section.id === 'orchestra' && (
+                <>
+                    <p className={css.note}>
+                        坐姿樂手已含演奏椅。勾選「連續放置」可排出整排弦樂席，譜架在「器材」。
+                    </p>
+                    {onOrchestra && <button onClick={onOrchestra}>載入管弦排練範例</button>}
+                </>
+            )}
+            {section.id === 'instruments' && tool && <PairButton tool={tool} />}
+            {section.id === 'instruments' && (
                 <p className={css.note}>
                     先放樂器，再選樂手並按「對齊」，就能獨立安排走位。要一起移動，可選「人物」中的整組模型。
                 </p>
             )}
-            {tab === 3 && <p className={css.note}>選尺寸，再點舞台放置。台板可層疊，物件會自動對齊台面。</p>}
+            {section.id === 'deck' && (
+                <p className={css.note}>選尺寸，再點舞台放置。台板可層疊，物件會自動對齊台面。</p>
+            )}
         </>
     );
 }

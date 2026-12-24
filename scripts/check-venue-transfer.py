@@ -30,7 +30,7 @@ with sync_playwright() as p:
         if 'client' not in path and 'plot' not in path:
             page.get_by_role('button', name='暫停', exact=True).click()
         if 'plot' in path:
-            for name in ['樂器','器材','台板','人物','俯視','正面']:
+            for name in ['管弦','樂器','器材','台板','人物','俯視','正面']:
                 page.get_by_role('button', name=name, exact=True).first.click()
         page.wait_for_timeout(2400)
         for url in network:

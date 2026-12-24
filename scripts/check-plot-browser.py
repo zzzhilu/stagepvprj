@@ -189,6 +189,30 @@ def test(browser,profile):
         page.wait_for_timeout(700);modelCount(16)
         press('正面');shot('front')
         check()
+        press('空台');press('管弦')
+        for name in ['薩克斯風手','坐姿小提琴手','大提琴手','長笛手','指揮']:
+            expect(button(name)).to_be_visible()
+        press('坐姿小提琴手');press('置中放到「主舞台」')
+        modelCount(2)
+        player=obj('坐姿小提琴手')
+        assert player['deckMount'] and not player['cueTransform'] and player['receiveLed']
+        press('近看');shot('violin')
+        press('模型庫');press('載入管弦排練範例')
+        modelCount(17);shot('orchestra')
+        initial=scene()
+        assert [len(c['transforms']) for c in initial['cues']]==[1,1,1]
+        press('Cue');tap(page.get_by_role('button',name='薩克斯風獨奏',exact=False))
+        page.wait_for_timeout(900)
+        solo=scene()
+        assert get(solo,'薩克斯風手')['instances'][0]['pos']==[-1.92,0,2.85]
+        assert get(solo,'第一小提琴')==get(initial,'第一小提琴')
+        tap(page.get_by_role('button',name='回席',exact=False))
+        page.wait_for_timeout(900)
+        assert scene()==initial
+        press('空台')
+        page.get_by_label('選擇擺位檔',exact=True).set_input_files({'name':'orchestra.json','mimeType':'application/json','buffer':json.dumps(initial).encode()})
+        modelCount(17)
+        assert scene()==initial
         assert not messages,messages
         print(profile, 'PASS all placement, editing, drag, tracking, undo and recall checks',flush=True)
     except Exception:

@@ -3,6 +3,7 @@ import type { KitId } from '../../stage-kit';
 import { KitMesh, coal, grille, rubber, slate, steel, brass, ivory } from './mesh';
 import { grand, keys, drums, microphone } from './instruments';
 import { player } from './players';
+import { chair, musicStand } from './orchestra';
 
 function cabinet(m: KitMesh, bass: boolean) {
     const w = bass ? 0.688 : 0.78,
@@ -45,6 +46,12 @@ function deck(m: KitMesh) {
 export function buildKit(id: KitId) {
     const m = new KitMesh();
     switch (id) {
+        case 'chair':
+            chair(m);
+            break;
+        case 'musicStand':
+            musicStand(m);
+            break;
         case 'amp':
         case 'bassAmp':
             cabinet(m, id === 'bassAmp');

@@ -1,14 +1,41 @@
-import { KitMesh, type V, coal, slate, steel, rubber, maple, cherry, ivory, brass } from './mesh';
-import type { KitId } from '../../stage-kit';
+import { KitMesh, type V, coal, steel, rubber, maple, cherry, ivory, brass } from './mesh';
+import { type KitId, withChair } from '../../stage-kit';
 import { microphone } from './instruments';
+import { chair, playOrchestra, type Joints } from './orchestra';
 
-const skin = 0xc48e73,
-    hair = 0x322728,
-    denim = 0x29374c;
+// All performers use the same achromatic palette. The silhouette, gesture
+// and instrument carry the role, including in projects saved before this change.
+const skin = 0xb6b6b6,
+    coat = 0x969696,
+    pants = 0x787878,
+    shoes = 0x555555;
+
+function limb(m: KitMesh, color: number, a: V, b: V, c: V, shoulder: number, joint: number, wrist: number) {
+    const between = (from: V, to: V, t: number): V => [
+        from[0] + (to[0] - from[0]) * t,
+        from[1] + (to[1] - from[1]) * t,
+        from[2] + (to[2] - from[2]) * t,
+    ];
+    const radius = shoulder / Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    m.sweep(color, [
+        [between(a, b, -radius), 0],
+        [between(a, b, -0.76 * radius), 0.68 * shoulder],
+        [between(a, b, -0.38 * radius), 0.93 * shoulder],
+        [a, shoulder],
+        [between(a, b, 0.39), 0.93 * shoulder],
+        [between(a, b, 0.82), 1.03 * joint],
+        [b, joint],
+        [between(b, c, 0.2), 1.02 * joint],
+        [between(b, c, 0.54), 0.94 * joint],
+        [between(b, c, 0.96), wrist],
+        [c, wrist],
+    ]);
+}
+
 function guitar(m: KitMesh, bass: boolean) {
     const length = bass ? 0.912 : 0.762;
-    m.rod(0x533d35, [-0.292, 0.971, 0.197], [0.127, 1.411, 0.136], 0.022);
-    m.rod(0x533d35, [0.127, 1.411, 0.136], [0.138, 1.439, -0.058], 0.023);
+    m.rod(shoes, [-0.292, 0.971, 0.197], [0.127, 1.411, 0.136], 0.022);
+    m.rod(shoes, [0.127, 1.411, 0.136], [0.138, 1.439, -0.058], 0.023);
     m.at([-0.141, 0.986, 0.204], [0, 0, bass ? 0.395 : 0.349], () => {
         const color = bass ? 0x3eab99 : cherry;
         m.profile(
@@ -47,7 +74,6 @@ function guitar(m: KitMesh, bass: boolean) {
     });
 }
 
-type Joints = [V, V, V, V]; // elbow and hand for each side
 // Characters share the same skeleton dimensions. The key poses are made for
 // the actual instrument contact points, including seat, pedal and key height.
 export function player(m: KitMesh, role: KitId) {
@@ -55,35 +81,20 @@ export function player(m: KitMesh, role: KitId) {
     const piano = role === 'piano' || role === 'pianist';
     const keys = role === 'keys' || role === 'keyboardist';
     const dancing = role === 'dancer' || role === 'turn';
-    const sitting = drum || piano;
-    const hip = drum ? 0.618 : piano ? 0.552 : 0.93;
+    const sitting = drum || piano || withChair.has(role);
+    const hip = drum ? 0.618 : sitting ? 0.552 : 0.93;
+    const bowed = role === 'violin' || role === 'viola';
+    const cello = role === 'cello';
+    if (withChair.has(role)) chair(m);
     const z = drum ? -0.515 : piano ? -0.705 : keys ? -0.483 : 0;
-    const coat = drum
-        ? 0x707e91
-        : piano
-          ? 0x485161
-          : keys
-            ? 0x689698
-            : role === 'guitar'
-              ? 0x396899
-              : role === 'bass'
-                ? 0x83495a
-                : role === 'singer'
-                  ? 0xe2d7ba
-                  : role === 'backing'
-                    ? 0xb98abc
-                    : role === 'dancer'
-                      ? 0xd67147
-                      : role === 'turn'
-                        ? 0x8887ce
-                        : 0xa1a8b3;
-    const pants = dancing ? coal : denim;
     const lean = drum ? 0.096 : piano || keys ? 0.073 : 0;
     const cx = role === 'turn' ? 0.111 : role === 'dancer' ? -0.077 : 0;
     m.at([0, hip, z], [0, 0, 0], () => {
         m.oval(pants, [0, 0, 0], [0.18, 0.119, 0.123]);
         for (const s of [-1, 1]) {
-            const footX = s * (drum ? 0.238 : piano ? 0.12 : role === 'singer' ? 0.209 : dancing ? 0.402 : 0.179);
+            const footX =
+                s *
+                (drum ? 0.238 : piano ? 0.12 : role === 'singer' ? 0.209 : dancing ? 0.402 : cello ? 0.25 : 0.179);
             const footZ = sitting
                 ? 0.312
                 : role === 'dancer'
@@ -92,18 +103,16 @@ export function player(m: KitMesh, role: KitId) {
                     ? -s * 0.18
                     : s * 0.063;
             const knee: V = [
-                s * (drum ? 0.223 : dancing ? 0.274 : 0.135),
+                s * (drum ? 0.223 : dancing ? 0.274 : cello ? 0.26 : 0.135),
                 sitting ? 0.496 - hip : -0.445,
                 sitting ? 0.373 : footZ * 0.65 + 0.06,
             ];
             const ankle: V = [footX, 0.078 - hip, footZ];
-            m.rod(pants, [s * 0.095, 0, 0], knee, 0.088, 0.064, 8);
-            m.oval(pants, knee, [0.064, 0.067, 0.064], undefined, 6);
-            m.rod(pants, knee, ankle, 0.066, 0.044, 8);
+            limb(m, pants, [s * 0.095, 0, 0], knee, ankle, 0.088, 0.067, 0.044);
             m.at([footX, -hip, footZ], [0, 0.17 * s, 0], () => {
-                m.oval(coal, [0, 0.062, 0.039], [0.061, 0.05, 0.132], [0.095, 0, 0]);
-                m.oval(dancing ? ivory : slate, [0, 0.022, 0.043], [0.063, 0.022, 0.136], undefined, 8);
-                m.oval(coal, [0, 0.071, 0], [0.055, 0.058, 0.071], undefined, 6);
+                m.oval(shoes, [0, 0.062, 0.039], [0.061, 0.05, 0.132], [0.095, 0, 0]);
+                m.oval(shoes, [0, 0.022, 0.043], [0.063, 0.022, 0.136], undefined, 8);
+                m.oval(shoes, [0, 0.071, 0], [0.055, 0.058, 0.071], undefined, 6);
             });
         }
         m.rings(
@@ -122,62 +131,33 @@ export function player(m: KitMesh, role: KitId) {
         );
         m.rod(skin, [cx, 0.457, lean], [cx, 0.583, lean + 0.021], 0.061, 0.056);
         m.oval(coat, [cx, 0.503, lean], [0.101, 0.027, 0.081]);
-        if (role === 'singer' || piano) {
-            for (const s of [-1, 1])
-                m.rod(
-                    piano ? ivory : brass,
-                    [cx + s * 0.079, 0.488, lean + 0.079],
-                    [0, 0.302, lean * 0.76 + 0.144],
-                    0.008
-                );
-            m.rod(piano ? ivory : brass, [0, 0.302, lean * 0.76 + 0.144], [0, 0.266, lean * 0.7 + 0.145], 0.011);
-        }
-        // Sculpted chin, hairline and an asymmetric fringe for a readable
-        // profile at performance scale without a downloaded face texture.
+        // A gently tapered, uninterrupted surface. No face, hair, hats or jewellery.
         m.at(
-            [cx, 0.673, lean + 0.025],
-            [sitting || keys ? 0.237 : 0.033, role === 'guitar' ? 0.258 : 0, 0],
+            [cx + (bowed ? 0.025 : 0), bowed ? 0.655 : 0.673, lean + (bowed ? 0.056 : 0.025)],
+            [
+                bowed ? 0.225 : drum || piano || keys || cello ? 0.19 : 0.033,
+                bowed ? 0.45 : role === 'guitar' ? 0.258 : 0,
+                bowed ? -0.18 : 0,
+            ],
             () => {
                 m.rings(
                     skin,
                     [
-                        [0, -0.12, 0.043, 0.018, 0.018],
-                        [0, -0.092, 0.03, 0.058, 0.055],
-                        [0, -0.036, 0.01, 0.088, 0.09],
-                        [0, 0.042, 0, 0.091, 0.105],
-                        [0, 0.097, 0, 0.071, 0.08],
+                        [0, -0.121, 0.044, 0, 0],
+                        [0, -0.115, 0.038, 0.037, 0.037],
+                        [0, -0.087, 0.019, 0.067, 0.073],
+                        [0, -0.035, 0.005, 0.087, 0.099],
+                        [0, 0.029, 0, 0.093, 0.108],
+                        [0, 0.081, -0.003, 0.084, 0.094],
+                        [0, 0.115, -0.005, 0.062, 0.07],
+                        [0, 0.133, -0.007, 0.035, 0.04],
+                        [0, 0.14, -0.007, 0, 0],
                     ],
-                    12
+                    14
                 );
-                m.rod(skin, [0, -0.03, 0.108], [0, 0.005, 0.094], 0.012, 0.006);
-                for (const s of [-1, 1]) {
-                    m.oval(hair, [s * 0.034, 0.002, 0.094], [0.008, 0.006, 0.004], undefined, 6);
-                    m.rod(hair, [s * 0.024, 0.022, 0.101], [s * 0.049, 0.02, 0.089], 0.0035);
-                    m.oval(skin, [s * 0.086, -0.016, 0], [0.014, 0.026, 0.013], undefined, 6);
-                }
-                m.rod(0x955c4f, [-0.016, -0.056, 0.094], [0.016, -0.056, 0.094], 0.0035);
-                const top = role === 'guitar' ? 0x513529 : role === 'bass' ? 0x20222b : hair;
-                m.oval(top, [0, 0.053, -0.027], [0.101, 0.105, 0.116], undefined, 10);
-                m.oval(top, [-0.035, 0.088, 0.061], [0.072, 0.041, 0.052], [0, 0, 0.37], 8);
-                m.oval(top, [0.037, 0.079, 0.055], [0.052, 0.04, 0.05], [0, 0, -0.28], 6);
-                if (role === 'guitar' || role === 'backing') {
-                    m.oval(top, [0, -0.034, -0.092], [0.108, 0.149, 0.056], undefined, 8);
-                }
-                if (role === 'bass') m.oval(coal, [0, 0.078, 0.071], [0.119, 0.013, 0.118], [0.02, 0, 0.09], 8);
-                if (dancing || role === 'backing') {
-                    m.oval(hair, [0, 0.038, -0.126], [0.065, 0.066, 0.064]);
-                    m.rod(hair, [0, 0.058, -0.164], [-0.027, -0.21, -0.195], 0.051, 0.078);
-                }
-                if (drum || keys) {
-                    for (const s of [-1, 1]) {
-                        m.oval(coal, [s * 0.099, -0.004, 0], [0.024, 0.048, 0.046]);
-                        m.rod(coal, [s * 0.108, 0.023, 0], [s * 0.063, 0.152, 0], 0.012);
-                    }
-                    m.box(coal, [0, 0.153, 0], [0.131, 0.016, 0.039]);
-                }
             }
         );
-        let arms: Joints = [
+        let arms: Joints = playOrchestra(m, role, hip) ?? [
             [-0.244, 0.16, 0.02],
             [-0.249, -0.119, 0.105],
             [0.244, 0.16, 0.02],
@@ -237,11 +217,8 @@ export function player(m: KitMesh, role: KitId) {
             const a: V = [cx + side * 0.182, 0.435, lean],
                 b = arms[i * 2],
                 c = arms[i * 2 + 1];
-            m.oval(coat, a, [0.072, 0.077, 0.07], undefined, 6);
-            m.rod(coat, a, b, 0.07, 0.052, 8);
-            m.oval(coat, b, [0.052, 0.052, 0.052], undefined, 6);
-            m.rod(drum || dancing ? skin : coat, b, c, 0.05, 0.032, 7);
-            m.oval(skin, c, [0.04, 0.049, 0.046], undefined, 6);
+            limb(m, coat, a, b, c, 0.072, 0.05, 0.032);
+            m.oval(skin, c, [0.04, 0.049, 0.046]);
             if (drum)
                 m.rod(
                     maple,

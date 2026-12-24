@@ -5,30 +5,48 @@ import { beginStageSession, restoreStageProject } from '@/lib/stage-project';
 import { plotExample } from '@/lib/plot/example';
 import { RehearsalStage } from '@/components/plot/RehearsalStage';
 import { PlotPanel } from '@/components/plot/PlotPanel';
-import { openPlot, closePlot } from '@/components/plot/session';
+import { openPlot, closePlot, setPlot } from '@/components/plot/session';
+import { sections } from '@/lib/stage-kit';
 import { downloadPlot } from '@/components/plot/PlotFiles';
 import css from '@/components/plot/plot.module.css';
 
-function reset(empty: boolean) {
-    if (!confirm('要改用' + (empty ? '空舞台' : '示範樂團') + '嗎？目前試排內容將會清除。')) return;
-    closePlot();
-    const data = plotExample(empty);
-    useStore.setState({ ...restoreStageProject(data, 'admin'), activeCueId: data.cues?.[0]?.id ?? null });
+const examples = { band: '樂團排練', orchestra: '管弦排練', empty: '空舞台' };
+type Example = keyof typeof examples;
+function openExample(example: Example) {
     openPlot();
+    if (example === 'orchestra') setPlot({ tab: sections.findIndex((s) => s.id === 'orchestra') });
 }
 // An isolated sandbox. Same panel, camera, stage models and edit code as the
 // authenticated editor. No project ID, uploader, auth token or cloud writes.
 export default function StagePlotDemo() {
     const [ready, show] = useState(false);
+    const [example, setExample] = useState<Example>('band');
+    function reset(next: Example) {
+        if (!confirm('要改用「' + examples[next] + '」嗎？目前試排內容將會清除。')) return;
+        closePlot();
+        const data = plotExample(next === 'empty', next === 'orchestra' ? 'orchestra' : 'band');
+        useStore.setState({ ...restoreStageProject(data, 'admin'), activeCueId: data.cues?.[0]?.id ?? null });
+        openExample(next);
+        setExample(next);
+    }
     useEffect(() => {
         const session = beginStageSession();
-        const data = plotExample(new URLSearchParams(location.search).has('empty'));
+        const params = new URLSearchParams(location.search);
+        const initial = params.has('empty')
+            ? 'empty'
+            : params.get('ensemble') === 'orchestra'
+              ? 'orchestra'
+              : 'band';
+        const data = plotExample(initial === 'empty', initial === 'orchestra' ? 'orchestra' : 'band');
         const close = previewLocalScene({
             ...restoreStageProject(data, 'admin'),
             activeCueId: data.cues?.[0]?.id ?? null,
         });
-        openPlot();
-        const frame = requestAnimationFrame(() => show(true));
+        openExample(initial);
+        const frame = requestAnimationFrame(() => {
+            setExample(initial);
+            show(true);
+        });
         return () => {
             cancelAnimationFrame(frame);
             closePlot();
@@ -45,11 +63,12 @@ export default function StagePlotDemo() {
                     </div>
                     <PlotPanel
                         demo
-                        name="樂團排練"
+                        name={examples[example]}
+                        onOrchestra={() => reset('orchestra')}
                         actions={
                             <>
-                                <button onClick={() => reset(false)}>範例</button>
-                                <button onClick={() => reset(true)}>空台</button>
+                                <button onClick={() => reset('band')}>範例</button>
+                                <button onClick={() => reset('empty')}>空台</button>
                                 <button onClick={downloadPlot} className={css.primary}>
                                     匯出
                                 </button>

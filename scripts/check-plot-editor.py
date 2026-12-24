@@ -23,12 +23,15 @@ export default function Fixture(){
     mode:s.mode,active:s.activeCueId,count:s.stageObjects.length,last:s.stageObjects.at(-1),
     vocal:plotSpace(s).world(s.stageObjects.find(o=>o.model_path==='__kit__:singer')?.id??'')?.pos,
     drums:plotSpace(s).world(s.stageObjects.find(o=>o.model_path==='__kit__:drummer')?.id??'')?.pos,
+    sax:plotSpace(s).world(s.stageObjects.find(o=>o.model_path==='__kit__:sax')?.id??'')?.pos,
+    violin:plotSpace(s).world(s.stageObjects.find(o=>o.model_path==='__kit__:violin')?.id??'')?.pos,
     world:plotSpace(s).world(s.stageObjects.at(-1)?.id??''),gizmo:s.gizmoEnabled,rig:s.rigValues,
  }));
  useEffect(()=>{
   if(location.hostname!=='127.0.0.1'||process.env.NODE_ENV!=='development')return;
   const previous={...ProjectService};
-  const data=new URLSearchParams(location.search).has('band')?plotExample():clientExample(false);
+  const params=new URLSearchParams(location.search);
+  const data=params.has('orchestra')?plotExample(false,'orchestra'):params.has('band')?plotExample():clientExample(false);
   ProjectService.loadProject=async()=>data;
   ProjectService.updateProject=async (id,patch)=>{
     Object.assign(data,patch);save(JSON.stringify({id,patch}));
@@ -157,6 +160,16 @@ with tempfile.TemporaryDirectory(dir=Path('src/app').resolve(),prefix='test-plot
                 press('俯視');shot('plan')
                 press('復原');press('復原')
                 assert state()['count']==count and state()['last']['deckMount'],state()
+                press('模型庫');press('管弦')
+                assert btn('載入管弦排練範例').count()==0
+                for name in ['坐姿小提琴手','薩克斯風手']:
+                    page.get_by_label('放置表面',exact=True).select_option('lift')
+                    press(name);tap(btn('置中放到',False))
+                    assert state()['last']['name']==name and state()['last']['parentId']=='lift'
+                    assert state()['last']['receiveLed'] and not state()['last']['cueTransform']
+                    assert abs(state()['world']['pos'][1]-4.16)<.001,state()
+                    press('復原');press('模型庫')
+                assert state()['count']==count
                 press('完成擺位')
                 visit('?share=1&band=1')
                 expect(btn('副歌')).to_be_visible(timeout=25000)
@@ -166,6 +179,17 @@ with tempfile.TemporaryDirectory(dir=Path('src/app').resolve(),prefix='test-plot
                 press('副歌')
                 shot('share')
                 assert state()['active']=='plot-1'
+                assert not page.locator('output[data-state]').get_attribute('data-save')
+                visit('?share=1&orchestra=1')
+                expect(btn('薩克斯風獨奏')).to_be_visible(timeout=25000)
+                expect(page.get_by_text('3D Stage Preview',exact=True)).to_be_hidden(timeout=12000)
+                seat=state()['violin']
+                assert state()['mode']=='client' and state()['count']==17
+                press('薩克斯風獨奏')
+                page.wait_for_timeout(1700)
+                assert state()['active']=='orchestra-1' and state()['violin']==seat
+                assert all(abs(v-target)<1e-5 for v,target in zip(state()['sax'],[-1.92,0.95,-1.15])),state()
+                shot('orchestra')
                 assert not page.locator('output[data-state]').get_attribute('data-save')
                 assert not errors,errors
                 print(label,'PASS editor, raised rig +2.35m, mount persisted, no light or view writes, client Cue preview',flush=True)

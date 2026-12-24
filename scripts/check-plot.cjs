@@ -12,7 +12,7 @@ global.requestAnimationFrame = () => 1;
 global.cancelAnimationFrame = () => {};
 const T = require('three');
 const { useStore, getProjectStateDefaults } = require('../src/store/useStore.ts');
-const { MODELS, newKitObject, sections } = require('../src/lib/stage-kit.ts');
+const { MODELS, newKitObject, sections, withChair, kitId } = require('../src/lib/stage-kit.ts');
 const { kitGeometry, retainGeometry } = require('../src/lib/procedural/band/index.ts');
 const { plotSpace } = require('../src/lib/plot/space.ts');
 const { libraryItem, place, writeBlocking } = require('../src/lib/plot/edit.ts');
@@ -88,6 +88,85 @@ test('catalogue has a single indexed mesh per item, on the floor and shared by c
     assert.equal(n, 0);
     b();
     assert.equal(n, 1);
+});
+test('all players share the grey mannequin and instruments keep their own materials', () => {
+    const neutral = ['stand', 'turn', 'dancer', 'pianist', 'keyboardist'];
+    const grey = new Map();
+    for (const id of Object.keys(MODELS)) {
+        const o = mk(id, id);
+        if (o.type !== 'band') continue;
+        const { position, color } = kitGeometry(id).attributes;
+        const counts = new Map();
+        for (let i = 0; i < position.count; i++) {
+            const r = color.getX(i),
+                g = color.getY(i),
+                b = color.getZ(i);
+            if (r === g && g === b) counts.set(r, (counts.get(r) ?? 0) + 1);
+            else assert.ok(!neutral.includes(id), id + ' has a tinted body');
+        }
+        grey.set(id, counts);
+    }
+    const base = grey.get('stand');
+    assert.equal(base.size, 4);
+    for (const [id, palette] of grey) {
+        for (const [tone, count] of base)
+            assert.ok(palette.get(tone) >= count, id + ' is missing a grey body part');
+    }
+    for (const id of ['sax', 'violin', 'viola', 'cello', 'doubleBass', 'trumpet', 'flute', 'clarinet']) {
+        const color = kitGeometry(id).attributes.color;
+        assert.ok(
+            [...grey.get(id).values()].reduce((a, b) => a + b, 0) < color.count,
+            id + ' has no instrument finish'
+        );
+    }
+});
+test('chair, player and instrument stay together on a raised platform, with optional Cue movement', () => {
+    const instruments = sections.find((s) => s.id === 'orchestra').items;
+    assert.ok(instruments.includes('sax') && instruments.includes('violin'));
+    assert.ok(withChair.has('violin') && !withChair.has('sax'));
+    for (const id of ['musicStand', 'chair']) assert.equal(mk(id, id).type, 'prop');
+    for (const key of instruments) {
+        const o = mk(key, key);
+        assert.equal(o.type, 'band');
+        assert.ok(o.receiveLed && !o.cueTransform);
+        const bounds = kitGeometry(key).boundingBox;
+        if (withChair.has(key)) {
+            assert.ok(bounds.max.y > 1.3 && bounds.max.y < 1.57, key + ' must be seated');
+            assert.ok(bounds.min.z <= -0.24, key + ' is missing the chair back');
+        } else assert.ok(bounds.max.y > 1.7, key + ' should stand');
+    }
+    reset(plotExample(false, 'orchestra'));
+    const file = exportArchive(stage());
+    const sample = readArchive(file);
+    assert.equal(sample.stageObjects.length, 17);
+    const roles = new Set(sample.stageObjects.map((o) => kitId(o.model_path)));
+    assert.ok(instruments.every((key) => roles.has(key)));
+    assert.deepEqual(
+        stage().cues.map((c) => c.transforms.map((t) => t.id)),
+        [['solo'], ['solo'], ['solo']]
+    );
+    const chairPos = pos('violin1').pos;
+    eq(pos('flute').pos, [-3.06, 1.37, -6.06]);
+    eq(pos('maestro').pos, [0, 1.15, -1.72]);
+    stage().applyCue(stage().cues[1].id);
+    eq(pos('solo').pos, [-1.92, 0.95, -1.15]);
+    eq(pos('violin1').pos, chairPos);
+    stage().applyCue(stage().cues[2].id);
+    eq(pos('solo').pos, [-1.44, 0.95, -3.53]);
+    assert.deepEqual(JSON.parse(exportArchive(stage())), JSON.parse(file));
+    for (const venueId of ['tmc', 'taipei-arena', 'taipei-dome']) {
+        const venue = clientExample(false, venueId, 'end').stageObjects[0];
+        reset({ stageObjects: [venue] });
+        const fitted = fitArchive(sample, archiveTarget(stage(), 'auto'));
+        useStore.setState(mergeArchive(stage(), fitted.archive, false, fitted.support));
+        const find = (id) => pos(stage().stageObjects.find((o) => kitId(o.model_path) === id).id).pos;
+        const seat = find('violin');
+        assert.ok(Math.abs(find('flute')[1] - seat[1] - 0.42) < 1e-6);
+        const solo = find('sax');
+        stage().applyCue(stage().cues[1].id);
+        eq(find('violin'), seat);
+        eq(find('sax'), [solo[0] - 0.48, solo[1], solo[2] + 2.38]);
+    }
 });
 test('fixed positions skip new Cues, manual and video recall. Legacy tracks still move', () => {
     const old = mk('singer', 'legacy');

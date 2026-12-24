@@ -94,14 +94,50 @@ export class KitMesh {
     }
     rings(color: number, rows: [number, number, number, number, number][], n = 10) {
         // Cross-sections given as x, y, z, half-width, half-depth.
-        const points: number[] = [],
-            uv: number[] = [],
-            ix: number[] = [];
-        for (const [i, [x, y, z, w, d]] of rows.entries())
+        const points: number[] = [];
+        for (const [x, y, z, w, d] of rows)
             for (let j = 0; j < n; j++) {
                 const a = (j * 2 * Math.PI) / n;
                 points.push(x + Math.sin(a) * w, y, z + Math.cos(a) * d);
-                uv.push(j / n, i / rows.length);
+            }
+        this.surface(color, points, n);
+    }
+    // Carry the ring frame around a bend. Sharing the joint vertices avoids
+    // visible cylinder caps at elbows, knees and the turns of brass tubing.
+    sweep(color: number, sections: [V, number][], n = 8) {
+        const points: number[] = [];
+        const path = sections.map(([p]) => new T.Vector3(...p));
+        const previous = new T.Vector3(0, 1, 0),
+            tangent = new T.Vector3();
+        const u = new T.Vector3(1, 0, 0),
+            v = new T.Vector3(),
+            turn = new T.Quaternion();
+        for (const [i, center] of path.entries()) {
+            const radius = sections[i][1];
+            tangent.subVectors(path[i + 1] ?? center, path[i - 1] ?? center).normalize();
+            u.applyQuaternion(turn.setFromUnitVectors(previous, tangent));
+            v.crossVectors(u, tangent);
+            previous.copy(tangent);
+            for (let j = 0; j < n; j++) {
+                const a = (j * 2 * Math.PI) / n,
+                    x = radius * Math.sin(a),
+                    z = radius * Math.cos(a);
+                points.push(
+                    center.x + x * u.x + z * v.x,
+                    center.y + x * u.y + z * v.y,
+                    center.z + x * u.z + z * v.z
+                );
+            }
+        }
+        this.surface(color, points, n);
+    }
+    private surface(color: number, points: number[], n: number) {
+        const uv: number[] = [],
+            ix: number[] = [];
+        const count = points.length / (3 * n);
+        for (let i = 0; i < count; i++)
+            for (let j = 0; j < n; j++) {
+                uv.push(j / n, i / count);
                 if (!i) continue;
                 const s = (i - 1) * n + j,
                     t = (i - 1) * n + ((j + 1) % n);

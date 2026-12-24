@@ -12,9 +12,15 @@ function icon(id: KitId) {
     image.width = 208;
     image.height = 132;
     const ctx = image.getContext('2d')!;
-    const view = new T.Matrix4().makeRotationFromEuler(
-        new T.Euler(0.27, id === 'piano' || id === 'grand' ? 1.16 : -0.38, 0)
-    );
+    const yaw =
+        id === 'piano' || id === 'grand'
+            ? 1.16
+            : id === 'violin' || id === 'viola'
+              ? 0.57
+              : id === 'trumpet'
+                ? -0.91
+                : -0.38;
+    const view = new T.Matrix4().makeRotationFromEuler(new T.Euler(0.27, yaw, 0));
     if (id === 'deck') view.scale(new T.Vector3(2, 0.36, 1.2));
     const bounds = g.boundingBox!.clone().applyMatrix4(view);
     const center = bounds.getCenter(new T.Vector3()),

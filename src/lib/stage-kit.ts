@@ -17,6 +17,15 @@ export const MODELS = {
     dancer: '舞者・伸展',
     turn: '舞者・跨步',
     stand: '站位人形',
+    sax: '薩克斯風手',
+    violin: '坐姿小提琴手',
+    viola: '坐姿中提琴手',
+    cello: '大提琴手',
+    doubleBass: '低音提琴手',
+    flute: '長笛手',
+    clarinet: '單簧管手',
+    trumpet: '小號手',
+    conductor: '指揮',
     kit: '鼓組',
     grand: '平台鋼琴',
     keyboard: '雙層電子琴',
@@ -29,6 +38,8 @@ export const MODELS = {
     rack: '器材櫃',
     mic: '直立麥架',
     boom: '斜桿麥架',
+    musicStand: '譜架',
+    chair: '演奏椅',
     deck: '台板',
 } as const;
 export type KitId = keyof typeof MODELS;
@@ -40,16 +51,28 @@ export const partner: Partial<Record<KitId, KitId>> = {
     keyboard: 'keyboardist',
     keyboardist: 'keyboard',
 };
-export const sections: { title: string; items: KitId[] }[] = [
+export const withChair = new Set<KitId>(['violin', 'viola', 'cello', 'flute', 'clarinet', 'trumpet']);
+const gear: KitId[] = ['amp', 'bassAmp', 'wedge', 'rack', 'mic', 'boom', 'musicStand', 'chair'];
+export const sections: { id: string; title: string; items: KitId[] }[] = [
     {
+        id: 'people',
         title: '人物',
         items: ['singer', 'drummer', 'guitar', 'bass', 'piano', 'keys', 'dancer', 'turn', 'backing', 'stand'],
     },
-    { title: '樂器', items: ['kit', 'drumsOnly', 'grand', 'pianist', 'keyboard', 'keyboardist'] },
-    { title: '器材', items: ['amp', 'bassAmp', 'wedge', 'rack', 'mic', 'boom'] },
-    { title: '台板', items: ['deck'] },
+    {
+        id: 'orchestra',
+        title: '管弦',
+        items: ['sax', 'violin', 'viola', 'cello', 'doubleBass', 'flute', 'clarinet', 'trumpet', 'conductor'],
+    },
+    {
+        id: 'instruments',
+        title: '樂器',
+        items: ['kit', 'drumsOnly', 'grand', 'pianist', 'keyboard', 'keyboardist'],
+    },
+    { id: 'gear', title: '器材', items: gear },
+    { id: 'deck', title: '台板', items: ['deck'] },
 ];
-const equipment = new Set<KitId>(['kit', 'grand', 'keyboard', ...sections[2].items]);
+const equipment = new Set<KitId>(['kit', 'grand', 'keyboard', ...gear]);
 export function kitId(path: string): KitId | undefined {
     if (!path?.startsWith(KIT_PREFIX)) return;
     const id = path.slice(KIT_PREFIX.length);

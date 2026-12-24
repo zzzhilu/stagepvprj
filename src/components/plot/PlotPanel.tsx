@@ -119,10 +119,12 @@ function shortcuts(e: KeyboardEvent) {
 export function PlotPanel({
     name,
     demo = false,
+    onOrchestra,
     actions,
 }: {
     name: string;
     demo?: boolean;
+    onOrchestra?: () => void;
     actions?: React.ReactNode;
 }) {
     const p = usePlot();
@@ -232,7 +234,7 @@ export function PlotPanel({
                     {p.panel !== 'cue' && <TargetFields />}
                     {p.panel === 'library' ? (
                         <>
-                            <ModelShelf />
+                            <ModelShelf onOrchestra={onOrchestra} />
                             <PlotFiles demo={demo} />
                         </>
                     ) : p.panel === 'edit' ? (

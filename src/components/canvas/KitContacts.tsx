@@ -2,7 +2,7 @@ import * as T from 'three';
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useStore, type StageObject } from '@/store/useStore';
-import { kitId, type KitId } from '@/lib/stage-kit';
+import { kitId, type KitId, withChair } from '@/lib/stage-kit';
 import { kitGeometry } from '@/lib/procedural/band';
 
 // A single transparent draw for soft contact under the cast. These are
@@ -26,7 +26,13 @@ function marks(o: StageObject) {
     const size = box.getSize(new T.Vector3()),
         center = box.getCenter(new T.Vector3());
     const musician = o.type === 'band';
-    const seated = ['pianist', 'drummer', 'drumsOnly', 'piano'].includes(id);
+    const seated = withChair.has(id) || ['pianist', 'drummer', 'drumsOnly', 'piano'].includes(id);
+    if (withChair.has(id)) {
+        ellipse(0, 0, 1.04, 0.97);
+        for (const s of [-1, 1]) ellipse(s * (id === 'cello' ? 0.25 : 0.179), 0.36, 0.39, 0.5);
+        if (id === 'cello') ellipse(0, 0.54, 0.21, 0.23);
+    }
+    if (id === 'doubleBass') ellipse(0.39, 0.43, 0.32, 0.31);
     if (!musician || ['drummer', 'keys', 'piano', 'backing'].includes(id))
         ellipse(center.x, center.z, Math.max(0.55, size.x * 1.47), Math.max(0.46, size.z * 1.53));
     if (musician && !seated) {
