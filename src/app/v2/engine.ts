@@ -13,6 +13,7 @@ import {
     normalWorld,
     positionWorld,
     sin,
+    step,
     smoothstep,
     texture,
     uniform,
@@ -25,6 +26,8 @@ import { buildVenue, disposeVenue } from '@/lib/procedural/build';
 import { SeatBank } from '@/lib/procedural/seat-bank';
 import { defaultFinish, finishAtlas, skinLayer, type Finish } from '@/lib/procedural/finishes';
 import { PROCEDURAL_VENUES } from '@/lib/procedural';
+import { ARENA, DOME, concertPlan, concertViews, type ConcertView } from '@/lib/procedural/venues/layouts';
+import type { VenueLayout } from '@/lib/procedural/types';
 import { isMobileDevice } from '@/lib/device';
 import { TMC_DECK, TMC_GRID_BOTTOM } from '@/lib/procedural/venues/tmc-rig';
 import { CONCERT_LIGHTS, DEFAULT_SPILL, WORK_LIGHTS } from '@/lib/stage-lighting';
@@ -115,11 +118,22 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     const prop = new T.Mesh(new T.BoxGeometry(1.8, 1.3, 1.5), surface(0x555866, true));
 
     scene.add(screen, prop);
+    const endProp = prop.material;
+    const chassis = new T.Mesh(
+        new T.BoxGeometry(),
+        new T.MeshStandardMaterial({ color: 0x16181c, roughness: 0.72 }),
+    );
+    scene.add(chassis);
+    const faces = [screen, screen.clone(), screen.clone(), screen.clone()];
+    for (const face of faces.slice(1)) {
+        face.visible = false;
+        scene.add(face);
+    }
     const room = new T.Group();
     scene.add(room);
     let cleanup = () => {};
     let playing = true,
-        settle = false,
+        settle = 0,
         frame = 0,
         last = 0;
     let media: HTMLVideoElement | undefined;
@@ -129,10 +143,10 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     function onVideoFrame() {
         if (!media || signal.aborted) return;
         zonesDirty = true;
-        if (screenOn.value) request();
+        if (screenOn.value) schedule();
         videoFrame = media.requestVideoFrameCallback(onVideoFrame);
     }
-    function surface(color: number, isProp = false, hasDeck = false) {
+    function surface(color: number, isProp = false, hasDeck = false, inRound = false) {
         const mat = new T.MeshStandardNodeMaterial({ color, roughness: 0.78, side: T.DoubleSide });
         const coords = attribute('finishUV', 'vec3');
         const pbr = texture(finishAtlas(), coords.xy).depth(coords.z.add(0.5).floor().toInt());
@@ -181,26 +195,52 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             .mul(float(1).sub(mat.roughnessNode!))
             .mul(grazing.mul(0.45).add(strip.mul(1.55)).add(0.21));
 
-        const diff = center.sub(positionWorld);
-        const local = diff.x.negate().div(width).add(0.5).clamp(0.06, 0.94);
-        const ray = vec3(diff.x.add(local.sub(0.5).mul(width)), diff.y, diff.z);
-        const falloff = float(1).div(ray.dot(ray).div(width.mul(width).mul(0.24)).add(1));
-        const incidence = max(0, normalWorld.dot(ray.normalize())).mul(0.88).add(0.12);
-        const zone = texture(zones.texture, vec2(local, 0.5)).rgb;
-        const film = zone.mul(zone);
-        const soft = mix(
-            vec3(0.015, 0.18, 1),
-            vec3(1, 0.045, 0.19),
-            smoothstep(0.18, 0.82, local.add(sin(clock).mul(0.2))),
-        );
-        const tint = mix(soft.mul(0.32), film, custom);
-        // Small bounced component behind the LED. Keep black curtains black.
-        const forward = smoothstep(-0.1, 0.18, ray.normalize().z.negate()).mul(0.98).add(0.02);
+        // In the round, blend adjacent faces across the corner. A hard
+        // dominant-axis choice leaves coloured diagonal seams on the deck.
+        // The reflected image still intersects one physical face at a time.
+        const world = center.sub(positionWorld);
+        const sx = step(world.x, 0).mul(2).sub(1);
+        const sz = step(world.z, 0).mul(2).sub(1);
+        const side = step(abs(world.z), abs(world.x));
+        const nx = side.mul(sx);
+        const nz = float(1).sub(side).mul(sz);
+        const fold = (x: T.Node, z: T.Node) =>
+            vec3(
+                world.x.mul(z).sub(world.z.mul(x)),
+                world.y,
+                world.x.mul(x).add(world.z.mul(z)).add(width.mul(0.5)),
+            );
+        const diff = inRound ? fold(nx, nz) : world;
+        function spill(delta: T.Node, x: T.Node, z: T.Node) {
+            const local = delta.x.negate().div(width).add(0.5).clamp(0.06, 0.94);
+            const ray = vec3(delta.x.add(local.sub(0.5).mul(width)), delta.y, delta.z);
+            const falloff = float(1).div(ray.dot(ray).div(width.mul(width).mul(0.24)).add(1));
+            const direction = ray.normalize();
+            const worldRay = inRound
+                ? vec3(
+                      direction.x.mul(z).add(direction.z.mul(x)),
+                      direction.y,
+                      direction.z.mul(z).sub(direction.x.mul(x)),
+                  )
+                : direction;
+            const incidence = max(0, normalWorld.dot(worldRay)).mul(0.88).add(0.12);
+            const zone = texture(zones.texture, vec2(local, 0.5)).rgb;
+            const soft = mix(
+                vec3(0.015, 0.18, 1),
+                vec3(1, 0.045, 0.19),
+                smoothstep(0.18, 0.82, local.add(sin(clock).mul(0.2))),
+            );
+            const tint = mix(soft.mul(0.32), zone.mul(zone), custom);
+            const forward = smoothstep(-0.1, 0.18, direction.z.negate()).mul(0.98).add(0.02);
+            return tint.mul(falloff).mul(incidence).mul(forward);
+        }
+        const band = max(0.001, min(width.mul(0.55), max(abs(world.x), abs(world.z))));
+        const blend = smoothstep(band.negate(), band, abs(world.x).sub(abs(world.z)));
+        const light = inRound
+            ? mix(spill(fold(float(0), sz), float(0), sz), spill(fold(sx, float(0)), sx, float(0)), blend)
+            : spill(world, float(0), float(1));
         const output = power.mul(screenOn);
-        mat.emissiveNode = tint
-            .mul(falloff)
-            .mul(incidence)
-            .mul(forward)
+        mat.emissiveNode = light
             .mul(output)
             .mul(smoothstep(0.3, 1, power).mul(0.55).add(0.45))
             .mul(isProp ? propPower.mul(metal.mul(0.75).add(0.2)) : pbr.a.mul(pbr.r.mul(0.8).add(0.35)))
@@ -212,7 +252,10 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         if (hasDeck) {
             // Intersect the reflected eye ray with the actual LED plane. Only the
             // deck batch samples this approximation, with no second scene pass.
-            const eyeRay = positionWorld.sub(cameraPosition);
+            const eye = positionWorld.sub(cameraPosition);
+            const eyeRay = inRound
+                ? vec3(eye.x.mul(nz).sub(eye.z.mul(nx)), eye.y, eye.x.mul(nx).add(eye.z.mul(nz)))
+                : eye;
             const slope = vec3(eyeRay.x, eyeRay.y.negate(), eyeRay.z);
             const hit = slope.mul(diff.z.div(min(-0.01, slope.z))).sub(diff);
             const screenUV = hit.xy.div(vec2(width, width.mul(0.43))).add(0.5);
@@ -236,11 +279,23 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     }
 
     const banks: SeatBank[] = [];
+    let views: ConcertView[] | undefined;
     let view = 0,
         large = true,
         tmc = false;
     function setView(id: number) {
+        if (!views && id > 4) id = 0;
         view = id;
+        if (views) {
+            const frame = views[id];
+            controls.maxPolarAngle = id === 4 || id === 2 ? Math.PI - 0.025 : Math.PI * 0.51;
+            camera.position.set(...frame.eye);
+            controls.target.set(...frame.target);
+            updateLens();
+            controls.update();
+            request();
+            return;
+        }
         // Only upward-looking presets need to orbit below the target.
         controls.maxPolarAngle = id === 4 || (id === 2 && tmc) ? Math.PI - 0.025 : Math.PI * 0.51;
         const span = width.value,
@@ -270,7 +325,13 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     // WebGL's TSL builder inserts the video sRGB conversion when compiling
     // the material. Keep separate shader keys for video and image uploads.
     // WebGPU uses native sRGB textures for both and can reuse the pipeline.
-    const sourceMaterials = [screenMat, reduce, deck];
+    // Keep the original single-wall shader for all existing venues.
+    const round = {
+        base: surface(0xffffff, false, false, true),
+        deck: surface(0xffffff, false, true, true),
+        prop: surface(0x555866, true, false, true),
+    };
+    const sourceMaterials = [screenMat, reduce, deck, round.deck];
     let usingVideo = false;
     if (!gpu) {
         for (const mat of sourceMaterials) {
@@ -288,29 +349,62 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         }
         zonesDirty = true;
     }
-    function venue(id: string, finish: Finish = defaultFinish(id), keepCamera = false) {
+    function venue(id: string, finish: Finish = defaultFinish(id), keepCamera = false, venueLayout?: VenueLayout) {
         cleanup();
         const def = PROCEDURAL_VENUES.find((v) => v.id === id)!;
         tmc = id === 'tmc';
         large = id !== 'tour-club';
-        width.value = tmc ? 24 : large ? 19 : 9.6;
-        const floor = tmc ? TMC_DECK : 1;
-        center.value.set(0, floor + width.value * 0.225, tmc ? -21 : -8.8);
-        screen.position.copy(center.value);
-        screen.scale.set(width.value, width.value * 0.43, 1);
-        prop.position.set(width.value * 0.23, floor + 0.65, tmc ? -10 : -2.2);
+        const plan = concertPlan(id, venueLayout);
+        views = plan ? concertViews(id, plan) : undefined;
+        const inRound = plan?.id === 'center';
+        const depth = plan?.stage[1] ?? 0;
+        controls.maxDistance = id === DOME ? 290 : id === ARENA ? 145 : 70;
+        camera.far = plan ? 550 : 180;
+        width.value = plan ? plan.stage[0] * (inRound ? 0.56 : 0.92) : tmc ? 24 : large ? 19 : 9.6;
+        const floor = plan?.stage[2] ?? (tmc ? TMC_DECK : 1);
+        center.value.set(
+            0,
+            inRound ? (id === DOME ? 11.7 : 9.5) : floor + width.value * 0.225,
+            plan ? (inRound ? -depth / 2 : 1.65 - depth) : tmc ? -21 : -8.8,
+        );
+        for (const [i, face] of faces.entries()) {
+            face.visible = i === 0 || inRound;
+            const angle = (i * Math.PI) / 2;
+            const r = inRound ? width.value / 2 : 0;
+            face.rotation.y = angle;
+            face.position.copy(center.value);
+            face.position.x += r * Math.sin(angle);
+            face.position.z += r * Math.cos(angle);
+            face.scale.set(width.value, width.value * 0.43, 1);
+        }
+        chassis.visible = !!plan;
+        chassis.position.copy(center.value);
+        if (!inRound) chassis.position.z -= 0.23;
+        chassis.scale.set(width.value - 0.02, width.value * 0.43 + 0.12, inRound ? width.value - 0.02 : 0.43);
+        prop.material = inRound ? round.prop : endProp;
+        prop.position.set(
+            width.value * 0.23,
+            floor + 0.65,
+            plan ? -depth * (inRound ? 0.115 : 0.26) : tmc ? -10 : -2.2,
+        );
         caseCenter.value.copy(prop.position);
-        const built = buildVenue(def.spec, finish, { venueOverhead: true, venuePA: true });
+        const built = buildVenue(def.spec, finish, {
+            venueOverhead: true,
+            venuePA: true,
+            venueLayout,
+            finishUVOnly: true,
+        });
+        const materials = inRound ? round : { base, deck };
         for (const g of built.groups)
-            room.add(new T.Mesh(g.geometry, g.material === 'blackPlastic' ? deck : base));
+            room.add(new T.Mesh(g.geometry, g.material === 'blackPlastic' ? materials.deck : materials.base));
         for (const s of built.seats) {
-            const bank = new SeatBank(s, finish, base);
+            const bank = new SeatBank(s, finish, materials.base);
             banks.push(bank);
-            room.add(bank.mesh);
+            room.add(...bank.meshes);
         }
         cleanup = () => {
             room.clear();
-            banks.forEach((bank) => bank.mesh.dispose());
+            banks.forEach((bank) => bank.dispose());
             banks.length = 0;
             disposeVenue(built);
         };
@@ -323,7 +417,11 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         if (signal.aborted || document.hidden) return;
         if (playing) clock.value += Math.min(0.05, (now - last) * 0.001);
         last = now;
-        for (const bank of banks) bank.update(camera);
+        for (const bank of banks) {
+            // InstanceNode propagates matrix changes on the following draw.
+            // WebKit may also hold the last WebGL frame until the next submission.
+            if (bank.update(camera) && !gpu) settle = 2;
+        }
         const videoNeedsPolling = playing && media && typeof media.requestVideoFrameCallback !== 'function';
         if (screenOn.value && power.value > 0 && (zonesDirty || videoNeedsPolling)) {
             const target = renderer.getRenderTarget();
@@ -336,17 +434,14 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             }
         }
         renderer.render(scene, camera);
-        if (playing && screenOn.value && (!custom.value || videoNeedsPolling)) {
-            schedule();
-        } else if (settle && (!playing || !screenOn.value || !media)) {
-            // WebKit can leave a single WebGL draw queued until another frame
-            // is submitted. Present one final static frame, then go fully idle.
-            settle = false;
+        const continuous = playing && screenOn.value && (!custom.value || videoNeedsPolling);
+        if (continuous || settle > 0) {
+            if (settle > 0) settle--;
             schedule();
         }
     }
     function request() {
-        settle = true;
+        settle = Math.max(settle, 1);
         schedule();
     }
     function schedule() {
@@ -354,8 +449,11 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     }
     function updateLens() {
         // Maintain horizontal framing in portrait, including the outer side grids.
-        const horizontal = view === 4 ? (tmc ? 0.8 : 1.2) : tmc && view === 0 ? 0.7 : 0.6;
-        camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.max(view === 4 ? 0.5 : 0.445, horizontal / camera.aspect)));
+        const frame = views?.[view];
+        const horizontal = frame?.h ?? (view === 4 ? (tmc ? 0.8 : 1.2) : tmc && view === 0 ? 0.7 : 0.6);
+        camera.fov = T.MathUtils.radToDeg(
+            2 * Math.atan(Math.max(frame?.v ?? (view === 4 ? 0.5 : 0.445), horizontal / camera.aspect)),
+        );
         camera.updateProjectionMatrix();
     }
     function resize() {
@@ -380,7 +478,7 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     const observer = new ResizeObserver(resize);
     observer.observe(host);
     function onCameraChange() {
-        if ((view === 4 || (view === 2 && tmc)) && camera.position.y < 1.45) {
+        if ((view === 4 || (view === 2 && (tmc || views))) && camera.position.y < 1.45) {
             camera.position.y = 1.45;
             camera.lookAt(controls.target);
         }
@@ -400,10 +498,13 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             controls.dispose();
             cleanup();
             release();
+            chassis.geometry.dispose();
+            chassis.material.dispose();
             screen.geometry.dispose();
             screenMat.dispose();
             prop.geometry.dispose();
-            prop.material.dispose();
+            endProp.dispose();
+            for (const mat of Object.values(round)) mat.dispose();
             base.dispose();
             deck.dispose();
             zones.dispose();
@@ -468,7 +569,10 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
                 URL.revokeObjectURL(url);
             };
             try {
-                if (file.type.startsWith('video/') || (!file.type && /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name))) {
+                if (
+                    file.type.startsWith('video/') ||
+                    (!file.type && /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name))
+                ) {
                     video = document.createElement('video');
                     video.muted = true;
                     video.defaultMuted = true;

@@ -183,8 +183,12 @@ export function dress(g: T.BufferGeometry, role: Skin, finish: Finish, chair = f
         normal = g.attributes.normal;
     const coords = new Float32Array(pos.count * 3),
         colors = new Uint8Array(pos.count * 4);
-    const color = new T.Color();
     const tones = palettes[finish];
+    // All vertices of a panel share a finish. Convert the palette from sRGB
+    // once per skin rather than evaluating the transfer curve per vertex.
+    const primary = role === 'acoustic' && finish === 'walnut' ? 'wood' : role;
+    const tint = new T.Color(tones[primary]);
+    const edge = role === 'deck' ? new T.Color(tones.shell) : tint;
     for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i),
             y = pos.getY(i),
@@ -193,16 +197,14 @@ export function dress(g: T.BufferGeometry, role: Skin, finish: Finish, chair = f
             ny = Math.abs(normal.getY(i)),
             nz = Math.abs(normal.getZ(i));
         const horizontal = ny >= nx && ny >= nz;
-        let skin = role;
-        if (skin === 'acoustic' && finish === 'walnut') skin = 'wood';
-        if (skin === 'deck' && !horizontal) skin = 'shell';
+        const skin = primary === 'deck' && !horizontal ? 'shell' : primary;
         const [w, h] = skins[skin];
         const u = chair ? g.attributes.uv.getX(i) : (nx > nz && !horizontal ? z : x) / w;
         const v = chair ? g.attributes.uv.getY(i) : (horizontal ? z : y) / h;
         coords[i * 3] = u;
         coords[i * 3 + 1] = v;
         coords[i * 3 + 2] = skinLayer(skin);
-        color.setHex(tones[skin]);
+        const color = skin === primary ? tint : edge;
         // Darker toe kicks and wall bases suggest contact without a shadow pass.
         const shade = chair
             ? Math.min(1, 0.52 + Math.max(0, y - 0.38) * 1.05)

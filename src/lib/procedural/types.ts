@@ -6,7 +6,7 @@ import type { MaterialId } from '@/lib/materials';
  * 慣例:
  * - 單位公尺,Y 軸向上,y = 0 為場地地面。
  * - 平面座標 Vec2 = [x, z](俯視),與 three.js 世界座標的 x / z 一致。
- * - 所有部件只用「數字」描述,不含任何模型檔 → 零下載、秒開,可用 JSON 版本控管。
+ * - 由程式與數值參數建立部件，無需下載場館模型檔。
  * - material 直接沿用材質庫 MaterialId,與 GLB 物件共用同一套材質/完美渲染邏輯。
  */
 export type Vec2 = [number, number];
@@ -89,7 +89,41 @@ export interface FacetsPart extends PartBase {
 
 export type ProcPart = BoxPart | SlabPart | WallPart | TiersPart | FacetsPart;
 
+/** One uninterrupted straight run. The local +Z axis points through the chair back. */
+export interface SeatRow {
+    center: Vec3;
+    yaw: number;
+    pitch: number;
+    count: number;
+}
+
+export type VenueLayout = 'end' | 'standing' | 'near' | 'center' | 'theatre';
+
+export interface VenueOptions {
+    venueLayout?: VenueLayout;
+    venueOverhead?: boolean;
+    venuePA?: boolean;
+    venueStage?: boolean;
+    venueFloor?: boolean;
+}
+
+export interface VenueLayoutOption {
+    id: VenueLayout;
+    name: string;
+    stage: [width: number, depth: number, height: number];
+    floor: string;
+    note?: string;
+}
+
+export interface VenueAssembly {
+    parts: ProcPart[];
+    rows: SeatRow[];
+}
+
 export interface ProcVenueSpec {
+    /** Large bowls generate only the requested configuration when opened. */
+    readonly layouts?: readonly VenueLayoutOption[];
+    assemble?: (options: VenueOptions) => VenueAssembly;
     parts: ProcPart[];
     /** Optional house equipment. Lazy data keeps the original layout cheap for old projects. */
     readonly overhead?: ProcPart[];

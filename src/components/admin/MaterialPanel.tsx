@@ -68,6 +68,8 @@ export function MaterialPanel({ object }: { object: StageObject }) {
 
     const def = MATERIAL_LIBRARY[object.material_id];
     const venue = getProceduralVenue(object.model_path);
+    const plans = venue?.spec.layouts;
+    const plan = plans?.find(p => p.id === object.venueLayout) ?? plans?.[0];
     const o = object.materialOverrides ?? {};
     const isSpecial = SPECIAL_MATERIALS.includes(object.material_id);
 
@@ -105,18 +107,43 @@ export function MaterialPanel({ object }: { object: StageObject }) {
                     <small className="block mt-1">手動材質與微調會優先套用在牆面。選水泥灰並清除微調可恢復預設牆面。</small>
                 </label>
             )}
-            {venue && 'overhead' in venue.spec && (
+            {plan && plans && (
+                <fieldset className="text-xs text-gray-300">
+                    <label>
+                        舞台配置
+                        <select className="block mt-1 w-full min-h-11 px-2 bg-gray-800 text-white rounded"
+                            value={plan.id}
+                            onChange={e => updateObject(object.id, { venueLayout: e.target.value as StageObject['venueLayout'] })}>
+                            {plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        </select>
+                    </label>
+                    <p className="mt-2 leading-5 text-gray-400">切換時保持台口位置，已放置的物件不移動。</p>
+                    <label className="flex min-h-11 items-center gap-2">
+                        <input type="checkbox" className="size-5 accent-violet-500" checked={object.venueStage !== false}
+                            onChange={e => updateObject(object.id, { venueStage: e.target.checked })} />
+                        參考舞台 {plan.stage.join(' × ')} m
+                    </label>
+                    <label className="flex min-h-11 items-center gap-2">
+                        <input type="checkbox" className="size-5 accent-violet-500" checked={object.venueFloor !== false}
+                            onChange={e => updateObject(object.id, { venueFloor: e.target.checked })} />
+                        {plan.floor}
+                    </label>
+                    {plan.note && <p className="mb-1 leading-5 text-amber-200">{plan.note}</p>}
+                    <p className="leading-5 text-gray-400">{venue?.reference}</p>
+                </fieldset>
+            )}
+            {venue && ('overhead' in venue.spec || plan) && (
                 <label className="flex min-h-11 items-center gap-2 text-xs text-gray-200">
                     <input type="checkbox" className="size-5 accent-violet-500" checked={!!object.venueOverhead}
                         onChange={e => updateObject(object.id, { venueOverhead: e.target.checked })} />
-                    母桁架與觀眾區鋼構
+                    {plan ? '屋架、吊掛與巡演子架' : '母桁架與觀眾區鋼構'}
                 </label>
             )}
-            {venue && 'pa' in venue.spec && (
+            {venue && ('pa' in venue.spec || plan) && (
                 <label className="flex min-h-11 items-center gap-2 text-xs text-gray-200">
                     <input type="checkbox" className="size-5 accent-violet-500" checked={!!object.venuePA}
                         onChange={e => updateObject(object.id, { venuePA: e.target.checked })} />
-                    場館線陣列與低音喇叭
+                    {plan ? '示意線陣列與低音喇叭' : '場館線陣列與低音喇叭'}
                 </label>
             )}
             {/* 基底材質球網格 */}

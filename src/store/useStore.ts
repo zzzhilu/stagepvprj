@@ -48,6 +48,9 @@ export interface StageObject {
     venueFinish?: import('@/lib/procedural/finishes').Finish | 'classic';
     venueOverhead?: boolean;
     venuePA?: boolean;
+    venueLayout?: import('@/lib/procedural/types').VenueLayout;
+    venueStage?: boolean;
+    venueFloor?: boolean;
     receiveLed?: boolean; // 選用 GPU 分區溢光，舊專案預設關閉
     planarReflector?: boolean; // 舞台板反射:此物件材質上高度 = reflectorConfig.y 的朝上表面反射 LED(lib/planar-reflection.ts)
     reflectorConfig?: { w: number; d: number; x: number; y: number; z: number }; // 只用 y(反射面高度,公尺);w/d/x/z 為舊版反射板欄位,保留相容

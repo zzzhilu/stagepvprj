@@ -6,6 +6,13 @@ import { PRESET_MODELS, type PresetModel } from '@/lib/presets';
 import { defaultFinish } from '@/lib/procedural/finishes';
 import { PROCEDURAL_VENUES, procPath } from '@/lib/procedural';
 
+// Generate IDs only for an explicit add action. getRandomValues also
+// works when checking a LAN preview on a phone without HTTPS.
+function quickId(prefix: string) {
+    const words = crypto.getRandomValues(new Uint32Array(2));
+    return prefix + '_' + Array.from(words, (n) => n.toString(16).padStart(8, '0')).join('');
+}
+
 export function QuickAddPanel() {
     const addObject = useStore((state) => state.addObject);
     const stageObjects = useStore((state) => state.stageObjects);
@@ -29,7 +36,7 @@ export function QuickAddPanel() {
     );
 
     const handleAddBox = () => {
-        const id = `box_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const id = quickId('box');
         const newObj: StageObject = {
             id,
             model_path: '__box__',
@@ -45,7 +52,7 @@ export function QuickAddPanel() {
     };
 
     const handleAddProjectionScreen = () => {
-        const id = `screen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const id = quickId('screen');
         const newObj: StageObject = {
             id,
             model_path: '__projection_screen__',
@@ -61,8 +68,8 @@ export function QuickAddPanel() {
         addObject(newObj);
     };
 
-    const handleAddPreset = (preset: typeof PRESET_MODELS[0]) => {
-        const id = `${preset.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const handleAddPreset = (preset: PresetModel) => {
+        const id = quickId(preset.id);
         const newObj: StageObject = {
             id,
             model_path: preset.model_path,
@@ -78,15 +85,16 @@ export function QuickAddPanel() {
         addObject(newObj);
     };
 
-    // 向量建模場館:只存 `__proc__:<id>` 參照,幾何在瀏覽器即時生成(零下載)
+    // 向量場館只儲存模板 ID、配置與材質等選項，幾何由瀏覽器生成。
     const handleAddProcVenue = (venue: typeof PROCEDURAL_VENUES[0]) => {
         const newObj: StageObject = {
-            id: `proc_${venue.id}_${crypto.randomUUID().slice(0, 8)}`,
+            id: quickId(`proc_${venue.id}`),
             model_path: procPath(venue.id),
             receiveLed: true,
             venueFinish: defaultFinish(venue.id),
-            ...('overhead' in venue.spec ? { venueOverhead: true } : {}),
-            ...('pa' in venue.spec ? { venuePA: true } : {}),
+            ...('overhead' in venue.spec || venue.spec.layouts ? { venueOverhead: true } : {}),
+            ...('pa' in venue.spec || venue.spec.layouts ? { venuePA: true } : {}),
+            ...(venue.spec.layouts ? { venueLayout: venue.spec.layouts[0].id, venueFloor: true, venueStage: true } : {}),
             material_id: 'matteGray', // 場館主體材質(可在物件材質面板更換/微調);霧面不反光,避免完美渲染過曝
             type: 'venues',
             name: venue.name,

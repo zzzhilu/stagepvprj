@@ -2,14 +2,14 @@ import { dress, type Finish } from './finishes';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MaterialId } from '@/lib/materials';
-import type { ProcVenueSpec, ProcPart, Vec2, Vec3, TiersPart } from './types';
+import type { ProcVenueSpec, ProcPart, Vec2, Vec3, TiersPart, VenueOptions, SeatRow } from './types';
 
 /**
  * 向量建模建構器:ProcVenueSpec(純數字)→ 合併後的 BufferGeometry。
  *
  * 效能原則(對標 3dome.tw):
  * - 同材質的所有部件合併成「一個」幾何 → 一個材質一次 draw call。
- * - 座椅用 InstancedMesh → 上萬個座位也只有一次 draw call。
+ * - 座椅用 InstancedMesh → 雙蛋最多兩批，其餘場館一批。
  * - 純函式、無副作用:同一 spec 永遠得到相同幾何,可安全 memo。
  */
 
@@ -23,6 +23,8 @@ export interface BuiltSeats {
     material: MaterialId;
     geometry: THREE.BufferGeometry; // 單張椅子
     matrices: THREE.Matrix4[];
+    /** Row batches skip allocating a Matrix4 per chair. */
+    rows?: SeatRow[];
 }
 
 export interface BuiltVenue {
@@ -302,10 +304,39 @@ function buildTiers(part: TiersPart, tb: TriBuilder, seatMatrices: THREE.Matrix4
     }
 }
 
-function buildPart(part: ProcPart, seatMatrices: THREE.Matrix4[] | null): THREE.BufferGeometry {
+// The new bowls already separate hard edges in their panel data and
+// share vertices along truss chords. Preserve that indexing on the GPU.
+function indexedPart(part: ProcPart, finishUVOnly: boolean) {
+    if (part.kind==='facets') {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position',new THREE.Float32BufferAttribute(part.vertices,3));
+        g.setIndex(part.indices);
+        g.computeVertexNormals();
+        if (finishUVOnly) return g;
+        const {position,normal} = g.attributes;
+        const uv = new Float32Array(position.count*2);
+        for (let i=0;i<position.count;i++) {
+            const x=Math.abs(normal.getX(i)), y=Math.abs(normal.getY(i)), z=Math.abs(normal.getZ(i));
+            const top = y>=x && y>=z;
+            uv[i*2]=!top && x>z ? position.getZ(i) : position.getX(i);
+            uv[i*2+1]=top ? position.getZ(i) : position.getY(i);
+        }
+        g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+        return g;
+    }
+    const g=buildPart(part,null,true);
+    if (!g.index) {
+        const count=g.getAttribute('position').count;
+        g.setIndex(Array.from({length:count},(_,i)=>i));
+    }
+    return g;
+}
+
+function buildPart(part: ProcPart, seatMatrices: THREE.Matrix4[] | null, indexed=false): THREE.BufferGeometry {
     switch (part.kind) {
         case 'box': {
-            const g = new THREE.BoxGeometry(...part.size).toNonIndexed();
+            const box = new THREE.BoxGeometry(...part.size);
+            const g = indexed ? box : box.toNonIndexed();
             if (part.rotX) g.rotateX(part.rotX);
             if (part.rotZ) g.rotateZ(part.rotZ);
             if (part.rotY) g.rotateY(part.rotY);
@@ -368,15 +399,52 @@ export function venueChair(finish: Finish | undefined, distant: boolean) {
     return upholstered.get(key)!;
 }
 
+// The two large venues share the same chair mesh and fabric. At arm's
+// length the side supports are just two folded sheets beneath the seat.
+// At a distance their silhouette is carried by the shared row plinth.
+export function bowlChair(finish: Finish | undefined, distant: boolean) {
+    const key='bowl-'+finish+Number(distant);
+    if (upholstered.has(key)) return upholstered.get(key)!;
+    const base = venueChair(finish,distant).clone();
+    if (finish) {
+        const {position,finishTint} = base.attributes;
+        // A very weak grazing reflection along the back catches the house
+        // markers even in the dark preset, without a light per row.
+        for (let i=0;i<position.count;i++) {
+            const y = position.getY(i);
+            finishTint.setW(i, y>.8 ? 5/255 : y>.42 ? 1/255 : 0);
+        }
+    }
+    if (distant) {
+        upholstered.set(key,base);
+        return base;
+    }
+    const supports = [-1,1].map(sign=>{
+        const g = new THREE.PlaneGeometry(.33,.416).rotateY(Math.PI/2).translate(sign*.155,.208,0).toNonIndexed();
+        if (finish) dress(g,'shell',finish);
+        return g;
+    });
+    const result = mergeGeometries([base,...supports])!;
+    base.dispose();
+    supports.forEach(g=>g.dispose());
+    upholstered.set(key,result);
+    return result;
+}
+
 export function buildVenue(
     spec: ProcVenueSpec,
     finish?: Finish,
-    { venueOverhead = false, venuePA = false }: { venueOverhead?: boolean; venuePA?: boolean } = {},
+    options: VenueOptions & { finishUVOnly?: boolean } = {},
 ): BuiltVenue {
+    // The quick preview reads only finishUV on static surfaces. The editor
+    // also needs conventional UVs for picking and custom materials.
+    const finishUVOnly = !!finish && options.finishUVOnly === true;
     const byMaterial = new Map<MaterialId | null, THREE.BufferGeometry[]>();
     const seatsByMaterial = new Map<MaterialId, THREE.Matrix4[]>();
 
-    const parts = [
+    const { venueOverhead = false, venuePA = false } = options;
+    const assembly = spec.assemble?.(options);
+    const parts = assembly?.parts ?? [
         ...spec.parts,
         ...(venueOverhead ? spec.overhead ?? [] : []),
         ...(venuePA ? spec.pa ?? [] : []),
@@ -388,7 +456,8 @@ export function buildVenue(
             seatMatrices = seatsByMaterial.get(part.seats.material) ?? [];
             seatsByMaterial.set(part.seats.material, seatMatrices);
         }
-        const g = normalizeAttributes(buildPart(part, seatMatrices));
+        const g = normalizeAttributes(assembly ? indexedPart(part, finishUVOnly) : buildPart(part, seatMatrices));
+        if (finishUVOnly) g.deleteAttribute('uv');
         if (finish) dress(g, part.finish ?? (part.kind === 'tiers' ? 'carpet' : 'acoustic'), finish,
             false, part.kind === 'facets' && part.guideLight);
         // The deck shader samples a second reflected image. Styled cabinets
@@ -408,7 +477,7 @@ export function buildVenue(
         if (!merged) throw new Error(`[procedural] 合併失敗:material=${material ?? '(場館主材質)'}`);
         merged.computeBoundingSphere();
         merged.computeBoundingBox();
-        triangleCount += merged.getAttribute('position').count / 3;
+        triangleCount += (merged.index?.count ?? merged.getAttribute('position').count) / 3;
         groups.push({ material, geometry: merged });
     }
 
@@ -418,6 +487,11 @@ export function buildVenue(
         if (matrices.length === 0) continue;
         seats.push({ material, geometry: venueChair(finish,false), matrices });
         seatCount += matrices.length;
+    }
+
+    if (assembly?.rows.length) {
+        seats.push({ material: 'matteGray', geometry: bowlChair(finish, false), matrices: [], rows: assembly.rows });
+        for (const row of assembly.rows) seatCount += row.count;
     }
 
     return { groups, seats, triangleCount, seatCount };

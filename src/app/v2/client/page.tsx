@@ -10,7 +10,8 @@ export default function ClientExamplePage() {
     const [name, setName] = useState('');
     useEffect(() => {
         const session = beginStageSession();
-        const data = clientExample(window.innerWidth < window.innerHeight);
+        const query = new URLSearchParams(window.location.search);
+        const data = clientExample(window.innerWidth < window.innerHeight, query.get('venue'), query.get('layout'));
         const close = previewLocalScene(restoreStageProject(data, 'client'));
         const frame = requestAnimationFrame(() => setName(data.name));
         return () => {

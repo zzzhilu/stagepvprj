@@ -9,6 +9,7 @@ const {useStore: store,applyTimelineFrame} = require('../src/store/useStore.ts')
 const {restoreStageProject,beginStageSession,observeProjectEdits} = require('../src/lib/stage-project.ts');
 const {mergeFolder,syncGDriveFolder} = require('../src/lib/gdrive-sync.ts');
 const {playR2Video,playGDriveVideo} = require('../src/lib/client-playback.ts');
+const {clientExample} = require('../src/lib/client-example.ts');
 const marker = {id:'m',time:1,cueId:'go'};
 const cue = {id:'go',name:'cue 1',transforms:[],order:1};
 const rig = {id:'lift',name:'lift',type:'translation',axis:'y',min:-1,max:3,defaultValue:1};
@@ -42,6 +43,32 @@ test('editor, client and review restore rig definitions, crop, darkness and lock
     assert.deepEqual(base.stageLights,[]);
     assert.equal(base.activeContentId,null);
     assert.throws(()=>restoreStageProject({stageObjects:{}},'client'),/Invalid project field/);
+});
+test('saved Taipei arrangements and equipment flags survive loading and a partial edit',()=>{
+    for (const [id,plan] of [['taipei-dome','center'],['taipei-arena','end']]) {
+        const data=JSON.parse(JSON.stringify(clientExample(false,id,plan)));
+        store.setState(restoreStageProject(data,'admin'));
+        const flags={venueStage:false,venueFloor:false,venueOverhead:false,venuePA:false};
+        const w=observe();
+        store.getState().updateObject('venue',flags);
+        w.flush();
+        w.dispose();
+        assert.equal(w.saves.length,1);
+        assert.deepEqual(Object.keys(w.saves[0]),['stageObjects']);
+        const saved=JSON.parse(JSON.stringify({...data,...w.saves[0]}));
+        for (const role of ['admin','client']) {
+            const s=restoreStageProject(saved,role);
+            assert.deepEqual(s.stageObjects[0],{...data.stageObjects[0],...flags});
+            assert.equal(s.stageObjects[0].venueLayout,plan);
+            assert.deepEqual(s.stageObjects.slice(1),data.stageObjects.slice(1));
+            assert.deepEqual(s.rigs,data.rigs);
+            assert.deepEqual(s.cues,data.cues);
+        }
+    }
+    const old=restoreStageProject(clientExample(false),'client').stageObjects[0];
+    assert.equal(old.model_path,'__proc__:tmc');
+    assert.equal(old.venueLayout,undefined);
+    assert.equal(old.venueStage,undefined);
 });
 test('a second load invalidates a late loader, unmount or failed load has no writer',async()=>{
     const early=beginStageSession();

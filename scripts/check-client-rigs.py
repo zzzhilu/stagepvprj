@@ -10,6 +10,15 @@ port = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
 out = Path(sys.argv[2]) if len(sys.argv) > 2 else Path('client-results')
 out.mkdir(parents=True, exist_ok=True)
 origin = f'http://127.0.0.1:{port}'
+# Optional matching fixture for the two concert presets. The default
+# continues to exercise the complete TMC flow, including point targets.
+venue = os.environ.get('STAGE_TEST_VENUE')
+layout = os.environ.get('STAGE_TEST_LAYOUT', 'end')
+path = '/v2/client'
+if venue:
+    assert venue in ('taipei-dome','taipei-arena')
+    assert layout in (('end','center') if venue=='taipei-arena' else ('end','standing','near','center','theatre'))
+    path += '?venue='+venue+'&layout='+layout
 cases = [
     ('desktop',1280,800,False), ('phone',390,844,True), ('tablet',1024,768,True),
     ('landscape',844,390,True), ('small',320,568,True), ('short',568,320,True),
@@ -105,7 +114,7 @@ with sync_playwright() as p:
             raw=page.screenshot(path=out/(name+'-'+s+'.png'),scale='css')
             return Image.open(io.BytesIO(raw)).convert('RGB')
         try:
-            page.goto(origin+'/v2/client',wait_until='domcontentloaded',timeout=55000)
+            page.goto(origin+path,wait_until='domcontentloaded',timeout=55000)
             page.add_style_tag(content='nextjs-portal{display:none!important}')
             expect(page.locator('canvas[data-engine]').first).to_be_visible(timeout=40000)
             expect(slider('升降台高度')).to_have_value('0')
@@ -137,6 +146,32 @@ with sync_playwright() as p:
             tap(button('對開'))
             expect(slider('LED 左右對開')).to_have_value('4')
             expect(slider('升降台高度')).to_have_value('0.6')
+            if venue:
+                tap(button('收合工具列'))
+                tap(title('收合機關面板'))
+                settle(900)
+                doors=snap('doors')
+                tap(button('開場'))
+                settle(900)
+                front=snap('front')
+                assert changed(front,doors)>w*h*.001,(venue,layout,'unchanged rig pose')
+                for key,label in [('side','側面'),('grid','吊掛'),('audience','觀眾席'),('overview','全場')]:
+                    tap(title(label))
+                    settle(1450)
+                    view=snap(key)
+                    assert changed(front,view)>w*h*.008,(venue,layout,key,'camera')
+                tap(title('收合面板'))
+                tap(title('切換 LED 排列(僅預覽,不影響存檔)'))
+                tap(button('預設 UV'))
+                tap(button('四面拼接' if layout=='center' else '雙屏拼接'))
+                tap(title('切換 LED 排列(僅預覽,不影響存檔)'))
+                settle(800)
+                before=page.evaluate('window.draws')
+                settle(800)
+                assert page.evaluate('window.draws')==before,('idle draws',venue,layout)
+                assert not errors,errors[:3]
+                print('PASS',name,venue,layout,'8 tools, 5 views, 3 cues, LED layout, idle',flush=True)
+                continue
             tap(title('收合面板'))
             tap(button('收合工具列'))
             settle()

@@ -46,9 +46,9 @@ for (const def of PROCEDURAL_VENUES) {
         def.id,
         v.seatCount,
         'seats,',
-        v.groups.length + v.seats.length,
-        'batches, near/far triangles',
-        v.triangleCount + 24 * v.seatCount,
+        v.groups.length + (v.seats[0].rows ? 2 : 1),
+        'max batches, all detail/distant triangles before culling',
+        v.triangleCount + count(v.seats[0].geometry) * v.seatCount,
         v.triangleCount + 4 * v.seatCount,
     );
     for (const finish of Object.keys(finishNames)) {

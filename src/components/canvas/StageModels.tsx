@@ -77,7 +77,8 @@ function Model({ item, index, registry, envMap, setTarget, gizmoEnabled, admin }
         const min = box.min.toArray() as Vec3, max = box.max.toArray() as Vec3;
         if ([...min, ...max].every(Number.isFinite)) useStore.getState().setObjectBounds(object.id, min, max);
     }, [index, item.pivot, base, nulls, object.id, object.model_path, object.meshIndices, object.meshNames,
-        object.applyNodeTransform, object.venueOverhead, object.venuePA]);
+        object.applyNodeTransform, object.venueOverhead, object.venuePA,
+        object.venueLayout, object.venueFloor, object.venueStage]);
 
     return (
         <group ref={ref} userData={{ isStageSurface: true, isStageLED: object.material_id === 'emissive' || object.material_id === 'emissiveMesh' }} onClick={(event: ThreeEvent<MouseEvent>) => {

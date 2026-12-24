@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { defaultFinish, finishNames, type Finish } from '@/lib/procedural/finishes';
 import { DEFAULT_SPILL } from '@/lib/stage-lighting';
+import { ARENA, DOME, concertPlan, concertPlans } from '@/lib/procedural/venues/layouts';
+import type { VenueLayout } from '@/lib/procedural/types';
 import styles from './stage.module.css';
 
 type Engine = NonNullable<Awaited<ReturnType<typeof import('./engine').start>>>;
@@ -10,13 +12,35 @@ const rooms = [
     ['tour-hall', '巡演大型廳'],
     ['tour-club', '小型展演廳'],
     ['tmc', '北流表演廳'],
+    [DOME, '臺北大巨蛋'],
+    [ARENA, '臺北小巨蛋'],
 ];
+const viewIds = ['front', 'side', 'audience', 'deck', 'rig', 'overview'];
+const cameraNames = ['正面', '側看', '台上', '台板', '桁架', '全場'];
+
+function webGLLink() {
+    const params = new URLSearchParams(location.search);
+    params.set('gpu', 'gl');
+    return '?' + params;
+}
+
+function saveQuery(room: string, layout: VenueLayout | undefined, view: number) {
+    const url = new URL(location.href);
+    url.searchParams.set('venue', room);
+    if (layout) url.searchParams.set('layout', layout);
+    else url.searchParams.delete('layout');
+    url.searchParams.set('view', viewIds[view]);
+    if (url.href !== location.href) window.history.replaceState(window.history.state, '', url);
+}
+
 export default function Preview() {
     const host = useRef<HTMLDivElement>(null);
     const engine = useRef<Engine | null>(null);
     const [backend, setBackend] = useState('');
     const [room, setRoom] = useState(rooms[0][0]);
     const [stats, setStats] = useState<ReturnType<Engine['venue']>>();
+    const [layout, setLayout] = useState<VenueLayout>();
+    const plans = concertPlans(room);
     const [view, setView] = useState(0);
     const [power, setPower] = useState<number>(DEFAULT_SPILL);
     const [blackout, setBlackout] = useState(false);
@@ -43,10 +67,13 @@ export default function Preview() {
             const initialRoom = rooms.find(([key]) => key === query.get('venue'))?.[0] ?? rooms[0][0];
             setRoom(initialRoom);
             setFinish(defaultFinish(initialRoom));
-            setStats(api.venue(initialRoom));
-            if (query.get('view') === 'rig') {
-                setView(4);
-                api.setView(4);
+            const selected = concertPlan(initialRoom, query.get('layout'))?.id;
+            setLayout(selected);
+            setStats(api.venue(initialRoom, defaultFinish(initialRoom), false, selected));
+            const desired = viewIds.indexOf(query.get('view') ?? '');
+            if (desired > 0 && (desired < 5 || selected)) {
+                setView(desired);
+                api.setView(desired);
             }
             setBackend(api.backend);
         })().catch(() => {
@@ -85,9 +112,34 @@ export default function Preview() {
                 <div className={styles.hud}>
                     <h1>{rooms.find((r) => r[0] === room)?.[1]}</h1>
                     {stats && (
-                        <p>
+                        <p title={concertPlan(room, layout)?.note}>
+                            {plans ? '模擬 ' : ''}
                             {stats.seats.toLocaleString('en-US')} 席　/　場館最多 {stats.calls} 批
                         </p>
+                    )}
+                    {plans && (
+                        <div className={styles.layout}>
+                            <select
+                                aria-label="舞台配置"
+                                value={layout}
+                                disabled={!backend}
+                                onChange={(e) => {
+                                    const id = e.target.value as VenueLayout;
+                                    setLayout(id);
+                                    setStats(engine.current?.venue(room, finish, false, id));
+                                    saveQuery(room, id, view);
+                                }}
+                            >
+                                {plans.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <Link prefetch={false} href={`/v2/client?venue=${room}&layout=${layout}`}>
+                                客戶視角 ↗
+                            </Link>
+                        </div>
                     )}
                 </div>
                 <div className={styles.finish}>
@@ -108,7 +160,7 @@ export default function Preview() {
                         onChange={(e) => {
                             const next = e.target.value as Finish;
                             setFinish(next);
-                            setStats(engine.current?.venue(room, next, true));
+                            setStats(engine.current?.venue(room, next, true, layout));
                         }}
                     >
                         {Object.entries(finishNames).map(([id, name]) => (
@@ -125,12 +177,12 @@ export default function Preview() {
                         {backend ? (
                             <button onClick={() => setError('')}>關閉</button>
                         ) : (
-                            <a href="?gpu=gl">改用 WebGL 2</a>
+                            <a href={webGLLink()}>改用 WebGL 2</a>
                         )}
                     </div>
                 )}
-                <div className={styles.camera}>
-                    {['正面', '側看', '台上', '台板', '桁架'].map((label, i) => (
+                <div className={`${styles.camera} ${plans ? styles.wide : ''}`}>
+                    {cameraNames.slice(0, plans ? 6 : 5).map((label, i) => (
                         <button
                             key={label}
                             disabled={!backend}
@@ -138,6 +190,7 @@ export default function Preview() {
                             onClick={() => {
                                 setView(i);
                                 engine.current?.setView(i);
+                                saveQuery(room, layout, i);
                             }}
                         >
                             {label}
@@ -154,7 +207,14 @@ export default function Preview() {
                         onChange={(e) => {
                             setRoom(e.target.value);
                             setFinish(defaultFinish(e.target.value));
-                            setStats(engine.current?.venue(e.target.value));
+                            const next = concertPlan(e.target.value)?.id;
+                            const camera = !next && view === 5 ? 0 : view;
+                            setView(camera);
+                            setLayout(next);
+                            setStats(
+                                engine.current?.venue(e.target.value, defaultFinish(e.target.value), false, next),
+                            );
+                            saveQuery(e.target.value, next, camera);
                         }}
                     >
                         {rooms.map(([key, label]) => (

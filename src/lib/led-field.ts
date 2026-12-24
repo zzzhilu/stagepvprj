@@ -2,12 +2,14 @@ import * as T from 'three';
 import { addShaderPatch } from './shader-patch';
 
 // One tiny linear-light atlas per canvas. The source textures remain owned by the LED meshes.
-const LIMIT = 4;
+// A four-sided screen with two independently movable front doors has five
+// sources. Column 9 caches the broad colour formerly sampled per fragment.
+const LIMIT = 5;
 type Source = { map: T.Texture; group: T.Object3D; bounds: T.Box3 };
 export class LedField {
     sources = new Set<Source>();
     receivers = new Set<T.Material>();
-    private target = new T.WebGLRenderTarget(8, LIMIT, { depthBuffer: false });
+    private target = new T.WebGLRenderTarget(9, LIMIT, { depthBuffer: false });
     // Pixel samples depend on the texture frame and UVs, not the world pose.
     // A moving LED still updates its irradiance position on every frame.
     private rows = Array.from({ length: LIMIT }, () => ({
@@ -26,7 +28,7 @@ export class LedField {
     };
     // Reflection capture also depends on motion and visibility, even if the
     // irradiance atlas stayed cached. Check every panel, including those past
-    // the four-source spill budget. Orbiting a static scene never dirties it.
+    // the spill budget. Orbiting a static scene never dirties it.
     private probeSources = new WeakMap<Source, { world: T.Matrix4; uv: T.Matrix3; version: number; visible: boolean }>();
     private probeCount = -1;
     probeChanged() {
@@ -73,14 +75,27 @@ export class LedField {
             uniform sampler2D sourceMap;
             uniform mat3 transformUV;
             uniform bool videoSRGB;
-            void main(){
+            vec3 sampleZone(float x){
                 vec3 sum=vec3(0.);
                 for(int i=0;i<4;i++) for(int j=0;j<8;j++){
-                    vec2 uv=vec2(coord.x+(float(i)-1.5)/32.,(float(j)+0.5)/8.);
+                    vec2 uv=vec2(x+(float(i)-1.5)/32.,(float(j)+0.5)/8.);
                     vec4 texel=texture2D(sourceMap,(transformUV*vec3(uv,1.)).xy);
                     sum+=(videoSRGB?sRGBTransferEOTF(texel):texel).rgb*texel.a;
                 }
-                gl_FragColor=vec4(sum/32.,1.);
+                return sum/32.;
+            }
+            void main(){
+                float x=coord.x*(9./8.);
+                vec3 result;
+                if(x<1.){
+                    result=sampleZone(x);
+                } else {
+                    // Original bilinear samples at 1/4 and 3/4 use zones
+                    // 1,2,5,6. Offsets retain the same texture derivatives.
+                    result=.25*(sampleZone(x-.875)+sampleZone(x-.75)+
+                                sampleZone(x-.375)+sampleZone(x-.25));
+                }
+                gl_FragColor=vec4(result,1.);
             }`,
         }),
     );
@@ -145,7 +160,7 @@ export class LedField {
                 u.transformUV.value.copy(map.matrix);
                 u.videoSRGB.value =
                     !!(map as T.VideoTexture).isVideoTexture && map.colorSpace === T.SRGBColorSpace;
-                this.target.viewport.set(0, i, 8, 1);
+                this.target.viewport.set(0, i, 9, 1);
                 gl.setRenderTarget(this.target);
                 gl.render(this.quad, this.camera);
                 row.id = map.id;
@@ -166,7 +181,7 @@ export class LedField {
     bind(mat: T.Material) {
         const enabled = { value: 1 };
         this.receivers.add(mat);
-        const added = addShaderPatch(mat, 'led-field-v2', (shader) => {
+        const added = addShaderPatch(mat, 'led-field-v3', (shader) => {
             Object.assign(shader.uniforms, this.uniforms, { ledReceive: enabled });
             shader.vertexShader =
                 'varying vec3 fieldPos;\n' +
@@ -184,8 +199,8 @@ export class LedField {
                 `
                 varying vec3 fieldPos;
                 uniform sampler2D ledAtlas;
-                uniform vec4 ledCenters[4];
-                uniform vec3 ledAxes[4];
+                uniform vec4 ledCenters[${LIMIT}];
+                uniform vec3 ledAxes[${LIMIT}];
                 uniform int ledCount;
                 uniform float ledPower, ledReceive;
             ` +
@@ -195,7 +210,7 @@ export class LedField {
                 if (ledReceive * ledPower > 0.) {
                     vec3 nWorld = inverseTransformDirection(normal, viewMatrix);
                     vec3 spill = vec3(0.);
-                    for(int j=0;j<4;j++){
+                    for(int j=0;j<${LIMIT};j++){
                         if(j>=ledCount) break;
                         vec3 delta = ledCenters[j].xyz - fieldPos;
                         vec3 axis = ledAxes[j];
@@ -204,9 +219,9 @@ export class LedField {
                         float d2 = max(dot(ray,ray),.01);
                         float area = ledCenters[j].w;
                         float incidence = max(dot(nWorld,ray)*inversesqrt(d2),0.);
-                        float row = (float(j)+.5)/4.;
-                        vec3 nearColor = texture2D(ledAtlas,vec2(.5+t,row)).rgb;
-                        vec3 wideColor = .5*(texture2D(ledAtlas,vec2(.25,row)).rgb+texture2D(ledAtlas,vec2(.75,row)).rgb);
+                        float row = (float(j)+.5)/${LIMIT}.;
+                        vec3 nearColor = texture2D(ledAtlas,vec2((.5+t)*(8./9.),row)).rgb;
+                        vec3 wideColor = texture2D(ledAtlas,vec2(8.5/9.,row)).rgb;
                         spill += mix(nearColor,wideColor,d2/(area+d2)) * (.12+.88*incidence) * area/(area+3.*d2);
                     }
                     #ifdef VENUE_FINISHED

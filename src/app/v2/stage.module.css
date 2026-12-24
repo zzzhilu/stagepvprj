@@ -369,3 +369,57 @@
         font-size: 11px;
     }
 }
+.layout {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: fit-content;
+    margin-top: 8px;
+    pointer-events: auto;
+    font-size: 13px;
+}
+.root .layout select {
+    margin: 0;
+    width: auto;
+    line-height: normal;
+    background: #13161de0;
+    border: 1px solid #ffffff30;
+    padding-inline: 10px;
+}
+.layout a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    color: #e5e9ed;
+    text-shadow: 0 1px 3px black;
+}
+@media (max-width: 540px), (max-height: 530px) {
+    .layout {
+        font-size: 11px;
+        margin-top: 3px;
+    }
+    .root .camera.wide button {
+        min-width: 44px;
+        padding-inline: 5px;
+    }
+}
+@media (max-width: 365px) {
+    .root .layout select {
+        max-width: 124px;
+        padding-inline: 4px;
+    }
+    .layout a {
+        position: absolute;
+        top: 0;
+        right: 14px;
+        min-height: 35px;
+    }
+}
+@media (max-height: 530px) and (min-width: 540px) {
+    .layout {
+        margin-top: 7px;
+    }
+    .hud {
+        padding-top: 6px;
+    }
+}

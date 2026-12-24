@@ -10,6 +10,7 @@ import { getProceduralVenue } from '@/lib/procedural';
 import { useFrame } from '@react-three/fiber';
 import { applyFinish, finishNames } from '@/lib/procedural/finishes';
 import { buildVenue, disposeVenue } from '@/lib/procedural/build';
+import { bindRowPicking, pickBowl } from '@/lib/procedural/bowl-picking';
 import { SeatBank } from '@/lib/procedural/seat-bank';
 
 /** 功能材質(LED/投影)有自己的渲染路徑,不套用參數微調(與 MaterialPanel 一致) */
@@ -18,7 +19,7 @@ const SPECIAL_MATERIALS: MaterialId[] = ['emissive', 'emissiveMesh', 'projection
 /**
  * 向量建模場館渲染器(model_path = `__proc__:<id>`)。
  *
- * - 幾何由 spec 即時生成,無任何網路下載;同材質合併為一個 mesh、座椅為一個 InstancedMesh。
+ * - 幾何由 spec 即時生成,無任何網路下載;同材質合併為一個 mesh、座椅使用一至兩組 InstancedMesh。
  * - 外層統一處理機關、Cue 與空間位置。
  * - 材質:場館主體跟隨物件的材質(後台材質面板可換材質球與微調);spec 指定 material 的部件(舞台面、座椅)維持固定材質。
  *   支援 renderMode(wireframe / clay / beauty / 完美渲染)。
@@ -40,9 +41,10 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
         Object.hasOwn(finishNames, object.venueFinish) ? object.venueFinish : undefined;
     const styled = !!finish && renderMode === 'beauty';
     const styleMain = styled && object.material_id === 'matteGray' && !Object.keys(object.materialOverrides ?? {}).length;
-    const { venueOverhead, venuePA } = object;
-    const built = useMemo(() => def ? buildVenue(def.spec, finish, { venueOverhead, venuePA }) : null,
-        [def, finish, venueOverhead, venuePA]);
+    const { venueOverhead, venuePA, venueLayout, venueStage, venueFloor } = object;
+    const built = useMemo(() => def ? buildVenue(def.spec, finish, {
+        venueOverhead, venuePA, venueLayout, venueStage, venueFloor,
+    }) : null, [def, finish, venueOverhead, venuePA, venueLayout, venueStage, venueFloor]);
     useEffect(() => () => { if (built) disposeVenue(built); }, [built]);
 
     // renderMode 對應的材質工廠(wireframe / clay 統一外觀;beauty 走材質庫)
@@ -126,8 +128,8 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
     }, [mainMaterial, fixedMaterials, object.planarReflector, perfectRenderEnabled, renderMode]);
 
     const banks = useMemo(() => (built?.seats ?? []).map(s =>
-        new SeatBank(s, finish, fixedMaterials.get(s.material))), [built, finish, fixedMaterials]);
-    useEffect(() => () => { banks.forEach(bank => bank.mesh.dispose()); }, [banks]);
+        new SeatBank(s, finish, fixedMaterials.get(s.material), bindRowPicking)), [built, finish, fixedMaterials]);
+    useEffect(() => () => { banks.forEach(bank => bank.dispose()); }, [banks]);
 
     // Perfect render uses additional mirror/cube cameras, so keep every seat
     // in those passes. Clay and wireframe retain their original geometry.
@@ -153,12 +155,13 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
                 <mesh
                     key={g.material ?? '__main__'}
                     geometry={g.geometry}
+                    raycast={def.spec.assemble ? pickBowl : THREE.Mesh.prototype.raycast}
                     material={materialFor(g.material)}
                     castShadow={perfectRenderEnabled}
                     receiveShadow={perfectRenderEnabled}
                 />
             ))}
-            {banks.map(({ mesh: m }, i) => (
+            {banks.flatMap(bank => bank.meshes).map((m, i) => (
                 <primitive key={`seats-${i}`} object={m} />
             ))}
         </group>

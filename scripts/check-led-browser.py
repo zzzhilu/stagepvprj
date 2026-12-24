@@ -1,4 +1,5 @@
 """Run from project root with Python Playwright and local Chrome. No network or account."""
+import os
 import pathlib
 import subprocess
 from playwright.sync_api import sync_playwright
@@ -25,7 +26,8 @@ def route(request):
         request.abort()
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(channel='chrome', headless=True, args=['--enable-unsafe-swiftshader'])
+    browser = p.webkit.launch(headless=True) if os.environ.get('STAGE_TEST_BROWSER')=='webkit' else p.chromium.launch(
+        channel='chrome', headless=True, args=['--enable-unsafe-swiftshader'])
     page = browser.new_page()
     page.route('**/*', route)
     page.on('console', lambda msg: print(msg.text[:1500]) if msg.type == 'error' else None)
@@ -66,6 +68,15 @@ with sync_playwright() as p:
         const render=gl.render.bind(gl);
         gl.render=(what,camera)=>{ if(what!==scene) passes++; return render(what,camera); };
         const on=sample(1),off=sample(0);
+        // The ninth pixel should match the former per-fragment bilinear
+        // quarter/three-quarter average, to within target quantisation.
+        const row = new Uint8Array(9*4);
+        gl.readRenderTargetPixels(field.target,0,0,9,1,row);
+        for(let c=0;c<3;c++) {
+            const actual=row[32+c];
+            const prior=(row[4+c]+row[8+c]+row[20+c]+row[24+c])/4;
+            if(Math.abs(actual-prior)>1) throw Error('cached wide colour '+actual+' != '+prior);
+        }
         for(let i=0; i<60; i++) {group.position.x=i*.01;field.update(gl,1);}
         if(passes!==1) throw Error('still LED sampled '+passes+' times');
         group.position.x=0;
@@ -79,13 +90,32 @@ with sync_playwright() as p:
         group.visible=false;
         const hidden=sample(1);
         group.visible=true;
+        field.sources.clear();
+        const panel = (red,green,blue) => {
+            const map = new T.DataTexture(new Uint8Array([red,green,blue,255]),1,1);
+            map.needsUpdate=true;
+            const group = new T.Group();
+            group.position.z=1;
+            field.sources.add({map,group,bounds});
+            return group;
+        };
+        for (let i=0;i<4;i++) panel(0,0,0);
+        const fifth = panel(0,0,255);
+        panel(255,0,0);
+        const fifthOnly=sample(1);
+        if(passes!==8) throw Error('expected five new rows, got '+(passes-3));
+        fifth.visible=false;
+        const replacement=sample(1);
+        if(passes!==9) throw Error('only the replaced row should change');
         release();
-        return {on,off,crop,hidden,newFrame,passes,disabled:sample(1)};
+        return {on,off,crop,hidden,newFrame,passes,fifthOnly,replacement,disabled:sample(1)};
     }""")
     print(result)
     a,b = result['on']
     assert a[0] > a[2] and b[2] > b[0]
     assert all(rgb[2] > rgb[0] for rgb in result['crop'])
+    assert all(rgb[2]>25 and rgb[0]==0 for rgb in result['fifthOnly'])
+    assert all(rgb[0]>25 and rgb[2]==0 for rgb in result['replacement'])
     for k in ['off','hidden','disabled']:
         assert result[k] == [[0,0,0],[0,0,0]]
     browser.close()
