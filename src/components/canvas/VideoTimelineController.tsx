@@ -13,11 +13,12 @@ type Cursor = {
     time: number;
 };
 
-export function VideoTimelineController() {
+export function VideoTimelineController({ frozen = false }: { frozen?:boolean }) {
     const last = useRef<Cursor | null>(null);
 
     // Sample before local poses (-2) and LED fields (-1), even on a paused seek.
     useFrame(({ invalidate }) => {
+        if (frozen) return;
         const state = useStore.getState();
         const id = state.activeContentId;
         const content = id && !state.cameraStreamActive ? state.contentTextures.find(c => c.id === id) : undefined;
@@ -39,7 +40,10 @@ export function VideoTimelineController() {
         if (!cursor || cursor.video !== video || cursor.markers !== markers ||
             cursor.cues !== state.cues || cursor.rigs !== state.rigs) {
             const program = compileTimeline(markers, state.cues);
-            cursor = { video, markers, cues: state.cues, rigs: state.rigs, program, time: -1 };
+            // Editing a pose on a paused frame must not immediately seek back
+            // to the old keyframe. A different clip, seek or playback still samples.
+            const time = !state.videoPlaying && cursor?.video===video && cursor.markers===markers ? cursor.time : -1;
+            cursor = { video, markers, cues: state.cues, rigs: state.rigs, program, time };
             last.current = cursor;
             if (program.length) cancelRigAnimation();
         }

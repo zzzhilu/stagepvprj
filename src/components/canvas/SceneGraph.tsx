@@ -1,6 +1,8 @@
 import { OrbitControls, PerspectiveCamera, useProgress } from '@react-three/drei';
 import { useStore } from '@/store/useStore';
 import { StageModels } from './StageModels';
+import { pickRenderer } from './pick-renderer';
+import { isDeck } from '@/lib/stage-kit';
 import { PaperFigureRenderer } from './PaperFigureRenderer';
 import { CameraCapture } from './CameraCapture';
 import { VideoManager } from './VideoManager';
@@ -58,7 +60,7 @@ function PlanarMirror() {
     const planeKey = useStore((s) => {
         const t = s.stageObjects.find((o) => o.planarReflector);
         if (!t) return '';
-        const y = t.reflectorConfig?.y ?? s.objectBounds[t.id]?.min[1];
+        const y = t.reflectorConfig?.y ?? s.objectBounds[t.id]?.[isDeck(t) ? 'max':'min'][1];
         return `${t.id}|${y ?? ''}`;
     });
     const [targetId, yStr] = planeKey.split('|');
@@ -230,7 +232,7 @@ function FirstFrameGate() {
     return null;
 }
 
-export function SceneGraph({ mobile }: { mobile: boolean }) {
+export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.ReactNode }) {
     const field = useLedField();
     const requestFrame = useThree(s => s.invalidate);
     const bounds = useRef<ReturnType<typeof useStore.getState>['objectBounds'] | undefined>(undefined);
@@ -255,6 +257,7 @@ export function SceneGraph({ mobile }: { mobile: boolean }) {
     const cameraStreamActiveRT = useStore((state) => state.cameraStreamActive);
 
     const controlsRef = useRef<OrbitControlsImpl>(null);
+    const [savedTarget] = useState(()=>new THREE.Vector3());
     const cubeCameraRef = useRef<THREE.CubeCamera>(null);
     const [realtimeEnvMap, setRealtimeEnvMap] = useState<THREE.CubeTexture | null>(null);
     const lastProbeUpdate = useRef(-Infinity);
@@ -408,7 +411,7 @@ export function SceneGraph({ mobile }: { mobile: boolean }) {
             {/* 3D 機位模型(導播參考) */}
             <PlanarMirror />
             <LedSpillLight />
-            <CameraMarkers />
+            {!plot && <CameraMarkers />}
 
             <PerspectiveCamera
                 ref={cameraRef}
@@ -420,9 +423,11 @@ export function SceneGraph({ mobile }: { mobile: boolean }) {
             />
 
             {/* OrbitControls with vertical rotation limits (disabled during drawing/walkMode) */}
-            <OrbitControls
+            {plot || <OrbitControls
                 ref={controlsRef}
                 makeDefault
+                target={savedTarget}
+                onChange={() => { if (controlsRef.current) savedTarget.copy(controlsRef.current.target); }}
                 enabled={!drawingMode && !paperFigureMode && !walkMode}
                 enablePan={true}
                 enableZoom={true}
@@ -439,10 +444,10 @@ export function SceneGraph({ mobile }: { mobile: boolean }) {
                         setActiveView(null);
                     }
                 }}
-            />
+            />}
 
             {/* Walk Mode Controller — always mounted so WASD auto-enter works */}
-            <WalkModeController />
+            {!plot && <WalkModeController />}
 
             {/* Helper component to capture camera state when triggered from Admin UI */}
             <CameraCapture controlsRef={controlsRef} />
@@ -450,7 +455,7 @@ export function SceneGraph({ mobile }: { mobile: boolean }) {
             {/* Video Manager and its Timeline Cue Controller */}
             <VideoManager />
             <FirstFrameGate />
-            <VideoTimelineController />
+            <VideoTimelineController frozen={!!plot} />
 
             {/* Paper Figures (Billboard Sprites) */}
             <PaperFigureRenderer />
@@ -487,7 +492,7 @@ export function SceneGraph({ mobile }: { mobile: boolean }) {
 
             {/* Stage Light System - dynamic lights only in Perfect Render */}
             <StageLightRenderer models={models} />
-            <StageModels envMap={realtimeEnvMap} models={models} />
+            <StageModels envMap={realtimeEnvMap} models={models} plotting={!!plot} rendererFor={pickRenderer} />
 
             {/* Ground plane - simple dark surface */}
             <mesh userData={{ isStageSurface: true }} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>

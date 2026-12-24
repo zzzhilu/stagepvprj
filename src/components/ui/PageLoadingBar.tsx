@@ -10,12 +10,14 @@ import { usePathname } from 'next/navigation';
 export function PageLoadingBar() {
   const pathname = usePathname();
   const [progress, setProgress] = useState(0);
+  const percent = useRef(0);
   // Quick preview owns its GPU initialization state. Don't cover an already
   // interactive stage with the timed site-wide splash screen.
-  const [phase, setPhase] = useState<'loading' | 'complete' | 'fadeout' | 'done'>(pathname === '/v2' ? 'done' : 'loading');
+  const selfLoading = pathname === '/v2' || pathname === '/v2/plot';
+  const [phase, setPhase] = useState<'loading' | 'complete' | 'fadeout' | 'done'>(selfLoading ? 'done' : 'loading');
   const [mode, setMode] = useState<'initial' | 'route'>('initial');
   const prevPathname = useRef(pathname);
-  const isFirstLoad = useRef(pathname !== '/v2');
+  const isFirstLoad = useRef(!selfLoading);
   const routeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── Initial page load ──
@@ -37,6 +39,7 @@ export function PageLoadingBar() {
       }
 
       target = Math.min(target, 92);
+      percent.current = target;
       setProgress(target);
 
       if (target < 92) {
@@ -55,11 +58,12 @@ export function PageLoadingBar() {
     const cancelAnim = animateProgress();
 
     const finish = () => {
+      cancelAnim();
       // Smoothly animate from current progress to 100%
       let startVal: number | null = null;
       let startT: number | null = null;
       const completeAnim = (ts: number) => {
-        if (startT === null) { startT = ts; startVal = progress; }
+        if (startT === null) { startT = ts; startVal = percent.current; }
         const elapsed = ts - startT;
         const t = Math.min(elapsed / 500, 1);
         const eased = 1 - Math.pow(1 - t, 3);
@@ -110,16 +114,15 @@ export function PageLoadingBar() {
         clearTimeout(routeTimerRef.current);
       }
 
-      // Start route loading bar
-      setMode('route');
-      setProgress(0);
-      setPhase('loading');
-
       // Animate: quickly to 40%, then slower
       let raf: number;
       let start: number | null = null;
       const tick = (timestamp: number) => {
-        if (!start) start = timestamp;
+        if (start === null) {
+          start = timestamp;
+          setMode('route');
+          setPhase('loading');
+        }
         const elapsed = timestamp - start;
 
         let target: number;
@@ -131,6 +134,7 @@ export function PageLoadingBar() {
           target = 80 + ((elapsed - 600) / 2000) * 15;
         }
         target = Math.min(target, 95);
+        percent.current = target;
         setProgress(target);
 
         if (target < 95) {
@@ -148,7 +152,7 @@ export function PageLoadingBar() {
         let startVal: number | null = null;
         let startT: number | null = null;
         const completeAnim = (ts: number) => {
-          if (startT === null) { startT = ts; startVal = progress; }
+          if (startT === null) { startT = ts; startVal = percent.current; }
           const elapsed = ts - startT;
           const t = Math.min(elapsed / 400, 1);
           const eased = 1 - Math.pow(1 - t, 3);

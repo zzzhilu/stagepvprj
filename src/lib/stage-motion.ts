@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Instance, NullNode, RigControl, StageObject } from '@/store/useStore';
-import { controlsFor, createRigPose, readRigPose, type Vec3 } from './rig-utils';
+import { controlsFor, createRigPose, readRigPose, reparentTransform, nullLocalMatrix, type Vec3 } from './rig-utils';
+import { deckTop } from './stage-kit';
 
 const identity: Instance = { pos: [0,0,0], rot: [0,0,0], scale: [1,1,1] };
 
@@ -10,6 +11,9 @@ export interface Placement {
     parents: StageObject[];
     pivot: string | null;
     mirrored: boolean;
+    // Inside a rigid mount the renderer uses local coordinates. Keep the
+    // uncut path for bounds and links in the neutral pose.
+    full?: Placement;
 }
 export interface Branch {
     children: NullNode[];
@@ -63,19 +67,76 @@ export function stageTree(objects: StageObject[], nulls: NullNode[], lite: boole
     return branches;
 }
 
-export function instanceBase(item: Placement, index: number): Instance {
-    const source = item.object.instances[index] ?? identity;
+const world = new T.Matrix4();
+// Link types may be mixed in a single chain. A legacy link adds offsets, a
+// deck mount rotates about the deck and ignores its non-uniform scale.
+export function chainPose(item: Placement, source: Instance, poses?: Map<string, Instance>, inverse = false): Instance {
     if (!item.parents.length) return source;
-    const pos: Vec3 = [...source.pos], rot: Vec3 = [...source.rot];
-    for (const parent of item.parents) {
-        const p = parent.instances[0];
+    let pos: Vec3 = [...source.pos], rot: Vec3 = [...source.rot];
+    const sign = inverse ? -1 : 1;
+    for (let k = 0; k < item.parents.length; k++) {
+        const n = inverse ? item.parents.length - 1 - k : k;
+        const parent = item.parents[n];
+        const p = poses?.get(parent.id) ?? parent.instances[0];
         if (!p) continue;
+        if ((n === 0 ? item.object : item.parents[n-1]).deckMount) {
+            const top = nullLocalMatrix(p).multiply(new T.Matrix4().makeTranslation(0, deckTop(parent,p.scale), 0));
+            ({ pos, rot } = reparentTransform(pos, rot, inverse ? world : top, inverse ? top : world));
+            continue;
+        }
         for (let i=0;i<3;i++) {
-            pos[i] += p.pos[i];
-            rot[i] += p.rot[i];
+            pos[i] += sign * p.pos[i];
+            rot[i] += sign * p.rot[i];
         }
     }
-    return { pos, rot, scale: source.scale };
+    return { ...source, pos, rot };
+}
+export function instanceBase(item: Placement, index: number): Instance {
+    return chainPose(item, item.object.instances[index] ?? identity);
+}
+
+// Group mounted objects under the actual moving deck. They inherit the live
+// interpolated pose even between Cue keys. A hidden deck in lite mode still
+// supplies a frame to any retained children, but its mesh is never rendered.
+export function renderTree(objects: StageObject[], nulls: NullNode[], lite: boolean, keep: string[]) {
+    const physical = objects.some(o => o.deckMount && o.parentId);
+    const tree = stageTree(objects, nulls, lite && !physical, keep);
+    const mounted = new Map<string, Placement[]>(), hidden = new Set<string>();
+    const local = new Map<string, Placement>();
+    if (physical) {
+        const visible = new Set(keep);
+        const needed = new Set<string>();
+        function retain(p: Placement) {
+            return !lite || visible.has(p.object.id) || p.object.type === 'moving_LED' || p.object.type === 'static_LED';
+        }
+        if (lite) for (const b of tree.values()) {
+            for (const p of [...b.regular, ...b.mirrored]) if (retain(p)) {
+                p.parents.forEach((parent,i) => {
+                    if ((i ? p.parents[i-1] : p.object).deckMount) needed.add(parent.id);
+                });
+            }
+        }
+        function attach(p: Placement) {
+            if (!retain(p)) {
+                if (!needed.has(p.object.id)) return false;
+                hidden.add(p.object.id);
+            }
+            const index = p.parents.findIndex((_,i) => (i ? p.parents[i-1] : p.object).deckMount);
+            if (index === -1) return true;
+            const id = p.parents[index].id;
+            const child = { ...p, full: p, parents: p.parents.slice(0,index) };
+            const group = mounted.get(id) ?? [];
+            group.push(child);
+            mounted.set(id, group);
+            local.set(p.object.id, child);
+            return false;
+        }
+        for (const b of tree.values()) {
+            b.regular = b.regular.filter(attach);
+            b.mirrored = b.mirrored.filter(attach);
+        }
+    }
+    return { tree, mounted, hidden, local };
 }
 
 // Apply rig offsets exactly once. Only the base pose is eased between manual

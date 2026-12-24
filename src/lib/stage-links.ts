@@ -1,9 +1,12 @@
 import { Vector3, type Group, type Object3D } from 'three';
-import type { Instance, NullNode, StageCue, StageLight, StageObject } from '@/store/useStore';
+import type { Instance, NullNode, StageCue, StageLight, StageObject, RigControl } from '@/store/useStore';
 import { nullWorldMatrix, reparentTransform, type Vec3 } from './rig-utils';
-import { stageTree, type Placement } from './stage-motion';
+import { chainPose, stageTree, type Placement } from './stage-motion';
+import { plotSpace } from './plot/space';
+import { followsCue } from './stage-cue';
 
-type Scene = { stageObjects: StageObject[]; nulls: NullNode[]; cues: StageCue[]; stageLights: StageLight[] };
+type Scene = { stageObjects: StageObject[]; nulls: NullNode[]; cues: StageCue[]; stageLights: StageLight[];
+    rigs?: RigControl[]; rigValues?: Record<string,number> };
 const zero: Instance = { pos: [0,0,0], rot: [0,0,0], scale: [1,1,1] };
 
 function placements(objects: StageObject[], nulls: NullNode[]) {
@@ -14,25 +17,9 @@ function placements(objects: StageObject[], nulls: NullNode[]) {
     return byId;
 }
 
-// A legacy object link adds Euler/position offsets. A Null is a rigid frame.
-// Do the two operations in the same order as the renderer, including in Cues.
-function offset(base: Instance, parents: StageObject[], poses: Map<string, Instance>, sign: number) {
-    if (!parents.length) return base;
-    const pos: Vec3 = [...base.pos], rot: Vec3 = [...base.rot];
-    for (const p of parents) {
-        const parent = poses.get(p.id) ?? p.instances[0];
-        if (!parent) continue;
-        for (let i=0; i<3; i++) {
-            pos[i] += sign * parent.pos[i];
-            rot[i] += sign * parent.rot[i];
-        }
-    }
-    return { ...base, pos, rot };
-}
-
 function worldOrigin(item: Placement, nulls: NullNode[], poses: Map<string, Instance>) {
     const base = poses.get(item.object.id) ?? item.object.instances[0] ?? zero;
-    return new Vector3(...offset(base, item.parents, poses, 1).pos).applyMatrix4(nullWorldMatrix(item.pivot, nulls));
+    return new Vector3(...chainPose(item, base, poses).pos).applyMatrix4(nullWorldMatrix(item.pivot, nulls));
 }
 
 export function lightPosition(position: Vec3, origin: Vector3, sign: number): Vec3 {
@@ -79,7 +66,10 @@ export function rebaseLightLink(scene: Scene, id: string, patch: Partial<StageLi
 export function rebaseLinks(scene: Scene, objects: StageObject[], nulls = scene.nulls, removedId?: string) {
     const before = placements(scene.stageObjects, scene.nulls);
     const after = placements(objects, nulls);
-    const changed = new Set(objects.filter(o => before.get(o.id)?.object.parentId !== o.parentId).map(o => o.id));
+    const changed = new Set(objects.filter(o => {
+        const previous = before.get(o.id)?.object;
+        return previous && (previous.parentId !== o.parentId || !!previous.deckMount !== !!o.deckMount);
+    }).map(o => o.id));
     const moves = [...after.values()].filter(p => changed.has(p.object.id) || p.parents.some(o => changed.has(o.id)))
         .sort((a,b) => a.parents.length - b.parents.length)
         .map(to => {
@@ -91,10 +81,36 @@ export function rebaseLinks(scene: Scene, objects: StageObject[], nulls = scene.
     const linkedLights = new Set(removed ? scene.stageLights.filter(l => l.parentId === removedId).map(l => l.id) : []);
     const first = new Map<string, Instance>();
     const all = new Map<string, Instance[]>();
+    // A physical attachment can change while its lift is raised or rotating.
+    // The old neutral-only conversion would drop the player on detach. Rebase
+    // the affected edge in each Cue's own rig frame. Descendants keep their
+    // local transforms because their immediate support is unchanged.
+    const mounts = moves.filter(m => changed.has(m.id) && m.from.object.instances.length === 1 &&
+        (m.from.object.deckMount || m.to.object.deckMount));
+    function correctMounts(old:Map<string,Instance>, next:Map<string,Instance>, cue?:StageCue) {
+        if (!mounts.length) return;
+        if (!scene.rigs?.length && !mounts.some(m=>[...m.from.parents,...m.to.parents].some(o=>!followsCue(o)&&old.has(o.id))))return;
+        const rigValues = { ...scene.rigValues, ...cue?.rigValues };
+        const rigs = scene.rigs ?? [];
+        function apply(items:StageObject[], keys:Map<string,Instance>) {
+            return items.map(o=>{
+                const key=keys.get(o.id);
+                return key && (followsCue(o)||changed.has(o.id)) ? {...o,instances:[key]} : o;
+            });
+        }
+        const from = plotSpace({stageObjects:apply(scene.stageObjects,old),nulls:scene.nulls,rigs,rigValues});
+        const to = plotSpace({stageObjects:apply(objects,next),nulls,rigs,rigValues});
+        for(const m of mounts) {
+            const world=from.world(m.id);
+            if(!world)continue;
+            const p=to.neutral(m.id,world);
+            next.set(m.id,{pos:p.pos,rot:p.rot,scale:p.scale});
+        }
+    }
     function convert(move: typeof moves[number], base: Instance, old: Map<string, Instance>, next: Map<string, Instance>) {
-        let pose = offset(base, move.from.parents, old, 1);
+        let pose = chainPose(move.from, base, old);
         if (move.rotate) pose = { ...pose, ...reparentTransform(pose.pos, pose.rot, move.a, move.b) };
-        return offset(pose, move.to.parents, next, -1);
+        return chainPose(move.to, pose, next, true);
     }
     const empty = new Map<string, Instance>();
     for (const move of moves) {
@@ -103,6 +119,8 @@ export function rebaseLinks(scene: Scene, objects: StageObject[], nulls = scene.
         all.set(move.id, values);
         first.set(move.id, values[0]);
     }
+    correctMounts(empty,first);
+    for(const m of mounts) all.set(m.id,[first.get(m.id)!]);
     const stageObjects = objects.map(o => all.has(o.id) ? { ...o, instances: all.get(o.id)! } : o);
     const origin = removed && linkedLights.size ? worldOrigin(removed, scene.nulls, empty) : null;
     const stageLights = origin ? scene.stageLights.map(light => {
@@ -124,9 +142,14 @@ export function rebaseLinks(scene: Scene, objects: StageObject[], nulls = scene.
             // Older snapshots may predate a child. Only add a key when an
             // animated parent would otherwise change this child's saved pose.
             const current = first.get(move.id)!;
-            if (original || pose.pos.some((v,i) => v !== current.pos[i]) || pose.rot.some((v,i) => v !== current.rot[i])) {
+            if (original || (move.to.object.cueTransform !== false &&
+                (pose.pos.some((v,i) => v !== current.pos[i]) || pose.rot.some((v,i) => v !== current.rot[i])))) {
                 updates.set(move.id, pose);
             }
+        }
+        correctMounts(old,next,cue);
+        for(const m of mounts) {
+            if (old.has(m.id)||followsCue(m.to.object)) updates.set(m.id,next.get(m.id)!);
         }
         const savedOrigin = removed && origin ? worldOrigin(removed, scene.nulls, old) : null;
         if (!updates.size && !(removedId && old.has(removedId)) && !savedOrigin) return cue;

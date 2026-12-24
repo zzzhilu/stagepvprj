@@ -2,7 +2,9 @@
 
 import dynamic from 'next/dynamic';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { closePlot, usePlot } from '@/components/plot/session';
+import plotStyle from '@/components/plot/plot.module.css';
 import AdminControls from '@/components/admin/AdminControls';
 import ClientControls from '@/components/client/ClientControls';
 import { VideoControls } from '@/components/client/VideoControls';
@@ -19,6 +21,8 @@ import { useEditorProject } from '@/hooks/useEditorProject';
 import { RigPanel } from '@/components/client/RigPanel';
 
 const AUTH_KEY = 'stagepv_admin_auth';
+const PlotPanel = dynamic(() => import('@/components/plot/PlotPanel').then(c=>c.PlotPanel), {ssr:false});
+const PlotScene = dynamic(() => import('@/components/plot/PlotScene').then(c=>c.PlotScene), {ssr:false});
 
 const Scene = dynamic(() => import('@/components/canvas/Scene'), {
     ssr: false,
@@ -109,6 +113,8 @@ function ProjectEditorContent() {
     const projectId = params.id as string;
     const isShareMode = searchParams.get('share') === '1';
     const project = useEditorProject(projectId, isShareMode ? 'share' : 'stage', AUTH_KEY);
+    const plotting = usePlot(p=>p.active) && !isShareMode;
+    useEffect(()=>()=>closePlot(),[projectId,isShareMode]);
 
     if (project.checking) return <div className="text-white flex items-center justify-center w-full h-full bg-gray-900">驗證中...</div>;
     if (!project.allowed) return <PasswordGate onSuccess={project.signIn} />;
@@ -116,8 +122,9 @@ function ProjectEditorContent() {
     const currentProjectName = project.name;
 
     return (
-        <main className="relative w-full h-full">
+        <main className={plotting ? plotStyle.workspace : 'relative w-full h-full'}>
             {project.warning}
+            <div hidden={plotting}>
             {/* Project Name Display - Share mode only - Bottom Right */}
             {isShareMode && currentProjectName && (
                 <div data-ui-element className="stage-watermark absolute bottom-6 right-6 z-50 pointer-events-none">
@@ -156,11 +163,15 @@ function ProjectEditorContent() {
 
             {/* 機關控制面板 */}
             <RigPanel />
+            </div>
 
             {/* 3D Scene */}
-            <ErrorBoundary>
-                <Scene />
-            </ErrorBoundary>
+            <div className={plotStyle.viewport}>
+                <ErrorBoundary>
+                    <Scene plot={plotting ? <PlotScene/> : undefined} />
+                </ErrorBoundary>
+            </div>
+            {plotting && <PlotPanel name={currentProjectName}/>}
         </main>
     );
 }

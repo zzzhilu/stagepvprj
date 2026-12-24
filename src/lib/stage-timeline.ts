@@ -1,5 +1,6 @@
 import type { Instance, StageCue, StageObject, StageLight, RigControl, VideoTimelineCue } from '@/store/useStore';
 import { rigValue, type Vec3 } from './rig-utils';
+import { followsCue } from './stage-cue';
 
 type SceneState = {
     stageObjects: StageObject[];
@@ -71,6 +72,7 @@ export function sampleTimeline(program: Timeline, state: SceneState, time: numbe
     // Keep unchanged arrays by reference. In particular a cue that only moves
     // the rig must not re-render every model, trigger autosave or clone lights.
     state.stageObjects.forEach((obj, index) => {
+        if (!followsCue(obj)) return;
         const end = b.objects.get(obj.id) ?? a.objects.get(obj.id);
         const start = a.objects.get(obj.id) ?? (t === 1 ? end : undefined);
         const live = obj.instances[0];

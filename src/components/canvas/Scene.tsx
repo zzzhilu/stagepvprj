@@ -59,7 +59,7 @@ function CanvasRefCapture() {
     return null;
 }
 
-export default function Scene() {
+export default function Scene({ plot }: { plot?: React.ReactNode }) {
     // Static frames sleep in every render mode. Video, live capture and
     // time-based effects own a continuous loop only while active.
     const videoPlaying = useStore((state) => state.videoPlaying);
@@ -121,7 +121,7 @@ export default function Scene() {
             <color attach="background" args={['#000']} />
 
             <Suspense fallback={<LoadingFallback />}>
-                <LedFieldProvider><SceneGraph mobile={isMobile} /></LedFieldProvider>
+                <LedFieldProvider><SceneGraph mobile={isMobile} plot={plot} /></LedFieldProvider>
                 <RigInvalidator />
                 <LiteModeDriver active={live} />
             </Suspense>

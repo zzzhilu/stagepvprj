@@ -6,7 +6,7 @@ import { useStore, ModelType } from '@/store/useStore';
 import { useState, useRef, useMemo } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { getMaterialOptions, type MaterialId } from '@/lib/materials';
+import type { MaterialId } from '@/lib/materials';
 import { MaterialSelector } from './MaterialSelector';
 import { getDRACOLoader } from '@/lib/draco';
 import { collectSceneMeshes, meshMatrixInScene, mirroredInstanceFromMatrix } from '@/lib/node-transform';
@@ -55,7 +55,6 @@ export function ModelUploader() {
     const [manualTypes, setManualTypes] = useState<Record<number, ModelType | ''>>({});
     // 保留 GLB 節點的位置/旋轉/縮放(關閉 = 舊行為,全部歸零到世界中心)
     const [preserveTransform, setPreserveTransform] = useState<boolean>(true);
-    const [modelUrl, setModelUrl] = useState<string>('');
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const deleteTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -63,8 +62,6 @@ export function ModelUploader() {
     // Compression state
     const [enableCompression, setEnableCompression] = useState<boolean>(true);
     const [compressionStats, setCompressionStats] = useState<CompressionStats | null>(null);
-
-    const materialOptions = getMaterialOptions();
 
     const unclassifiedMeshes = useMemo(() => parsedMeshes.filter(m => !m.autoType), [parsedMeshes]);
 
@@ -195,7 +192,6 @@ export function ModelUploader() {
             // Create object URL for the (possibly compressed) file
             const blob = new Blob([arrayBuffer], { type: 'model/gltf-binary' });
             const url = URL.createObjectURL(blob);
-            setModelUrl(url);
 
             // NB: If we compressed the file, we should update selectedFile to be the compressed one
             // so we upload the smaller version to Cloudinary!
@@ -213,6 +209,7 @@ export function ModelUploader() {
             loader.load(
                 url,
                 (gltf) => {
+                    URL.revokeObjectURL(url);
                     // 偵測所有 mesh(含未命名、同名、不符合命名規則者),順序即 meshIndices
                     const parsed: ParsedMesh[] = collectSceneMeshes(gltf.scene).map((mesh, index) => ({
                         index,
@@ -230,6 +227,7 @@ export function ModelUploader() {
                 },
                 undefined,
                 (error) => {
+                    URL.revokeObjectURL(url);
                     console.error('Error loading GLB:', error);
                     alert('載入 GLB 檔案失敗！');
                     setLoading(false);
@@ -313,7 +311,6 @@ export function ModelUploader() {
 
             // Clear the UI
             resetParsed();
-            setModelUrl('');
             setSelectedFile(null);
             if (fileInputRef.current) {
                 fileInputRef.current.value = '';
@@ -392,6 +389,8 @@ export function ModelUploader() {
     // Group objects by Source File URL
     const groupedByFile = stageObjects.reduce((acc, obj) => {
         const url = obj.model_path;
+        // A generated model or bundled preset has no file in Firebase Storage.
+        if (url.startsWith('__') || url.startsWith('/models/presets/')) return acc;
         if (!acc[url]) {
             acc[url] = [];
         }
@@ -419,7 +418,7 @@ export function ModelUploader() {
             const basename = decoded.split('/').pop()?.split('?')[0] || 'Unknown File';
             // Remove 'models/' prefix if present
             return basename.replace('models/', '');
-        } catch (e) {
+        } catch {
             return 'Unknown File';
         }
     };

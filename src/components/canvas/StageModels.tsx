@@ -4,19 +4,22 @@ import { TransformControls } from '@react-three/drei';
 import { createElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type NullNode } from '@/store/useStore';
 import { controlsFor, createRigPose, readRigPose, nullWorldMatrix, type Vec3 } from '@/lib/rig-utils';
-import { stageTree, instanceBase, gizmoBase, rigSets, ModelMotion, type Placement } from '@/lib/stage-motion';
+import { renderTree, instanceBase, gizmoBase, rigSets, ModelMotion, type Placement } from '@/lib/stage-motion';
+import { deckTop } from '@/lib/stage-kit';
 import { animatedByTimeline } from '@/lib/stage-timeline';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
-import { pickRenderer } from './pick-renderer';
+import type { pickRenderer } from './pick-renderer';
+import { KitContacts } from './KitContacts';
 
 type Selection = { id: string; kind: 'object' | 'null'; group: T.Group };
-type ModelProps = {
+type ModelProps = ReturnType<typeof renderTree> & {
     registry: Map<string, T.Group>;
-    tree: ReturnType<typeof stageTree>;
     envMap: T.CubeTexture | null;
     setTarget: (target: Selection | null) => void;
     gizmoEnabled: boolean;
     admin: boolean;
+    plotting?: boolean;
+    rendererFor: typeof pickRenderer;
 };
 
 // Use the authored (neutral) pose for alignment even when a Cue is in flight.
@@ -25,6 +28,7 @@ function measureModel(root: T.Group, world: T.Matrix4) {
     const result = new T.Box3();
     const tmp = new T.Box3();
     function expand(node: T.Object3D, parent: T.Matrix4) {
+        if (node.userData.isDeckMount) return;
         if (node.matrixAutoUpdate) node.updateMatrix();
         const transform = new T.Matrix4().multiplyMatrices(parent, node.matrix);
         if (node instanceof T.Mesh) {
@@ -38,8 +42,10 @@ function measureModel(root: T.Group, world: T.Matrix4) {
     return result;
 }
 
-function Model({ item, index, registry, envMap, setTarget, gizmoEnabled, admin }: ModelProps & { item: Placement; index: number }) {
+function Model({ item, index, ...context }: ModelProps & { item: Placement; index: number }) {
+    const { registry, envMap, setTarget, gizmoEnabled, admin, mounted, hidden, plotting } = context;
     const { object } = item;
+    const children = index === 0 && mounted.get(object.id);
     const group = useRef<T.Group>(null);
     const rigs = useStore(s => s.rigs);
     const nulls = useStore(s => s.nulls);
@@ -48,14 +54,19 @@ function Model({ item, index, registry, envMap, setTarget, gizmoEnabled, admin }
     const sets = useMemo(() => rigSets(rigs, item, index), [item, index, rigs]);
     const [motion] = useState(() => new ModelMotion());
     const invalidate = useThree(s => s.invalidate);
-    const ref = useCallback((g: T.Group | null) => {
-        group.current = g;
-        if (index === 0) {
-            if (g) registry.set(object.id, g);
-            else registry.delete(object.id);
-        }
-        if (selected) setTarget(g ? { id: object.id, kind: 'object', group: g } : null);
-    }, [selected, setTarget, object.id, index, registry]);
+    useLayoutEffect(() => {
+        const node = group.current;
+        if (!node || index !== 0) return;
+        registry.set(object.id, node);
+        return () => {
+            if (registry.get(object.id) === node) registry.delete(object.id);
+        };
+    }, [object.id, index, registry]);
+    useLayoutEffect(() => {
+        if (!selected || !group.current) return;
+        setTarget({ id: object.id, kind: 'object', group: group.current });
+        return () => setTarget(null);
+    }, [selected, setTarget, object.id]);
 
     useLayoutEffect(() => {
         invalidate();
@@ -70,26 +81,40 @@ function Model({ item, index, registry, envMap, setTarget, gizmoEnabled, admin }
     useEffect(() => {
         if (index !== 0 || !group.current) return;
         const world = nullWorldMatrix(item.pivot, nulls);
-        const local = new T.Matrix4().compose(new T.Vector3(...base.pos),
-            new T.Quaternion().setFromEuler(new T.Euler(...base.rot)), new T.Vector3(...base.scale));
+        const pose = item.full ? instanceBase(item.full, index) : base;
+        const local = new T.Matrix4().compose(new T.Vector3(...pose.pos),
+            new T.Quaternion().setFromEuler(new T.Euler(...pose.rot)), new T.Vector3(...pose.scale));
         const box = measureModel(group.current, world.multiply(local));
         if (box.isEmpty()) return;
         const min = box.min.toArray() as Vec3, max = box.max.toArray() as Vec3;
-        if ([...min, ...max].every(Number.isFinite)) useStore.getState().setObjectBounds(object.id, min, max);
-    }, [index, item.pivot, base, nulls, object.id, object.model_path, object.meshIndices, object.meshNames,
-        object.applyNodeTransform, object.venueOverhead, object.venuePA,
-        object.venueLayout, object.venueFloor, object.venueStage]);
+        if (![...min, ...max].every(Number.isFinite)) return;
+        // The imported model's origin may be well outside its feet. Store
+        // the untransformed extents for placement under a live Null or lift.
+        const imported = !object.model_path.startsWith('__') && object.instances.length===1;
+        const boxLocal = imported && plotting
+            ? measureModel(group.current,new T.Matrix4()) : null;
+        const localBounds = boxLocal && !boxLocal.isEmpty()
+            ? {min:boxLocal.min.toArray() as Vec3,max:boxLocal.max.toArray() as Vec3}:undefined;
+        useStore.getState().setObjectBounds(object.id,min,max,localBounds);
+    }, [index, item.pivot, item.full, base, nulls, object.id, object.model_path, object.meshIndices, object.meshNames,
+        object.applyNodeTransform, object.venueOverhead, object.venuePA, object.instances.length,
+        object.venueLayout, object.venueFloor, object.venueStage, plotting]);
 
     return (
-        <group ref={ref} userData={{ isStageSurface: true, isStageLED: object.material_id === 'emissive' || object.material_id === 'emissiveMesh' }} onClick={(event: ThreeEvent<MouseEvent>) => {
+        <group ref={group} userData={{ stageObjectId: object.id, stageIndex: index, isStageSurface: true, isStageLED: object.material_id === 'emissive' || object.material_id === 'emissiveMesh' }} onClick={(event: ThreeEvent<MouseEvent>) => {
             const state = useStore.getState();
             if (!admin || state.measureMode || state.paperFigureMode || !(gizmoEnabled || item.pivot)) return;
             event.stopPropagation();
             useStore.getState().setSelectedObject(object.id);
         }}>
-            <ErrorBoundary fallback={<mesh><boxGeometry /><meshStandardMaterial color="red" wireframe /></mesh>}>
-                {createElement(pickRenderer(object.model_path), { object, envMap })}
-            </ErrorBoundary>
+            {!hidden.has(object.id) && <ErrorBoundary fallback={<mesh><boxGeometry /><meshStandardMaterial color="red" wireframe /></mesh>}>
+                {createElement(context.rendererFor(object.model_path), { object, envMap })}
+            </ErrorBoundary>}
+            {children && <group userData={{ isDeckMount: true }}
+                position={[0, deckTop(object,base.scale) / (base.scale[1] || 1), 0]}
+                scale={base.scale.map(k => 1 / (k || 1)) as Vec3}>
+                {models(children, context)}
+            </group>}
         </group>
     );
 }
@@ -204,18 +229,21 @@ function Pivot({ node, context }: { node: NullNode; context: ModelProps }) {
 
 // TransformControls live at the scene root. Their target is the committed
 // group, including when a model loads late or is remounted by lite mode.
-export const StageModels = memo(function StageModels({ envMap, models: registry }: { envMap: T.CubeTexture | null; models: Map<string, T.Group> }) {
+export const StageModels = memo(function StageModels({ envMap, models: registry, plotting, rendererFor }: {
+    envMap: T.CubeTexture | null; models: Map<string, T.Group>; plotting?: boolean; rendererFor: typeof pickRenderer;
+}) {
     const objects = useStore(s => s.stageObjects);
     const nulls = useStore(s => s.nulls);
     const lite = useStore(s => s.liteMode);
     const keep = useStore(s => s.liteModeKeepIds);
-    const admin = useStore(s => s.mode === 'admin');
+    const admin = useStore(s => s.mode === 'admin') && !plotting;
     const gizmoEnabled = useStore(s => s.gizmoEnabled);
     const transform = useStore(s => s.transformMode);
-    const tree = useMemo(() => stageTree(objects, nulls, lite, keep), [objects, nulls, lite, keep]);
+    const graph = useMemo(() => renderTree(objects, nulls, lite, keep), [objects, nulls, lite, keep]);
+    const { tree } = graph;
     const root = tree.get(null)!;
     const [target, setTarget] = useState<Selection | null>(null);
-    const context = { tree, registry, envMap, setTarget, gizmoEnabled, admin };
+    const context = { ...graph, registry, envMap, setTarget, gizmoEnabled, admin, plotting, rendererFor };
     const pivot = target?.kind === 'null';
     const mode = pivot && transform === 'scale' ? 'translate' : transform;
     function commit() {
@@ -227,7 +255,7 @@ export const StageModels = memo(function StageModels({ envMap, models: registry 
             st.updateNull(id, mode === 'translate' ? { pos: [p.x, p.y, p.z] } : { rot: [r.x, r.y, r.z] });
         } else if (!pivot && st.selectedObjectId === id) {
             for (const b of tree.values()) {
-                const item = b.regular.find(p => p.object.id === id) ?? b.mirrored.find(p => p.object.id === id);
+                const item = graph.local.get(id) ?? b.regular.find(p => p.object.id === id) ?? b.mirrored.find(p => p.object.id === id);
                 if (!item?.object.instances[0]) continue;
                 const base = gizmoBase(item.object.instances[0], instanceBase(item, 0), rigSets(st.rigs, item, 0),
                     st.rigValues, group, mode);
@@ -240,8 +268,9 @@ export const StageModels = memo(function StageModels({ envMap, models: registry 
         <>
             {root.children.map(node => <Pivot key={node.id} node={node} context={context} />)}
             {models(root.regular, context)}
+            {objects.some(o=>o.model_path.startsWith('__kit__:')) && <KitContacts objects={objects} registry={registry}/>}
             {admin && gizmoEnabled && target && <TransformControls object={target.group} mode={mode}
-                translationSnap={pivot ? null : 1} rotationSnap={Math.PI / 180} scaleSnap={0.1}
+                translationSnap={pivot ? null : graph.local.has(target.id) || objects.some(o => o.id === target.id && o.model_path.startsWith('__kit__:')) ? 0.05 : 1} rotationSnap={Math.PI / 180} scaleSnap={0.1}
                 onObjectChange={commit} />}
         </>
     );

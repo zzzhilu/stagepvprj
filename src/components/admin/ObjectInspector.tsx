@@ -3,6 +3,9 @@
 import { isSelfOrDescendant } from '@/lib/rig-utils';
 import { getObjectDisplayName } from '@/lib/object-utils';
 import { MaterialPanel } from './MaterialPanel';
+import { isDeck, canPlace } from '@/lib/stage-kit';
+import { CueCheck } from '@/components/plot/Fields';
+import { openPlot } from '@/components/plot/session';
 import { useStore, StageObject } from '@/store/useStore';
 
 // Type label mapping for display names
@@ -75,7 +78,7 @@ function LinkToParentDropdown({
     );
 }
 
-export function ObjectInspector() {
+export function ObjectInspector({placement=false}:{placement?:boolean}) {
     const objectBounds = useStore((state) => state.objectBounds);
     const liteModeKeepIds = useStore((state) => state.liteModeKeepIds);
     const toggleLiteModeKeep = useStore((state) => state.toggleLiteModeKeep);
@@ -144,6 +147,13 @@ export function ObjectInspector() {
                 </div>
             </div>
 
+            {selectedObject && placement && canPlace(selectedObject) && <div className="rounded-lg bg-gray-800 p-3">
+                <button onClick={()=>openPlot(selectedObject.id)} className="w-full bg-gray-700 hover:bg-gray-600 text-sm text-white py-2 rounded">
+                    在舞台上擺位
+                </button>
+                <CueCheck object={selectedObject}/>
+                <p className="text-xs text-gray-400">取消後固定於目前位置，仍會跟隨連結的台板與機關。</p>
+            </div>}
             {selectedObject && selectedObject.model_path !== '__projection_screen__' &&
                 !['emissive','emissiveMesh','projectionScreen'].includes(selectedObject.material_id) && ['venues','stage','moving_prop','prop','band'].includes(selectedObject.type) && (
                 <div>
@@ -170,7 +180,8 @@ export function ObjectInspector() {
             {selectedObject?.planarReflector && (() => {
                 const b = objectBounds[selectedObject.id];
                 const cfg = selectedObject.reflectorConfig;
-                const y = cfg?.y ?? b?.min[1];
+                const autoHeight = b?.[isDeck(selectedObject) ? 'max' : 'min'][1];
+                const y = cfg?.y ?? autoHeight;
                 // 只保留高度;寬深/位置已不需要(反射跟著物件本身的形狀),舊欄位原樣保留以相容舊專案
                 const setY = (v: number) => updateObject(selectedObject.id, {
                     reflectorConfig: { ...(cfg ?? { w: 10, d: 10, x: 0, z: 0 }), y: v },
@@ -180,9 +191,9 @@ export function ObjectInspector() {
                         <div className="flex items-center justify-between">
                             <h4 className="text-xs font-bold text-cyan-300">🪞 舞台板反射</h4>
                             <button
-                                onClick={() => { if (b) setY(b.min[1]); }}
+                                onClick={() => { if (autoHeight !== undefined) setY(autoHeight); }}
                                 className="text-[10px] px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-200"
-                                title="以物件包圍盒底面填入"
+                                title={isDeck(selectedObject) ? '以台板頂面填入' : '以物件包圍盒底面填入'}
                             >自動填入</button>
                         </div>
                         <label className="flex items-center gap-2">

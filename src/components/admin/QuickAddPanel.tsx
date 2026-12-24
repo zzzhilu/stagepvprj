@@ -5,6 +5,7 @@ import { useStore, type StageObject } from '@/store/useStore';
 import { PRESET_MODELS, type PresetModel } from '@/lib/presets';
 import { defaultFinish } from '@/lib/procedural/finishes';
 import { PROCEDURAL_VENUES, procPath } from '@/lib/procedural';
+import { openPlot } from '@/components/plot/session';
 
 // Generate IDs only for an explicit add action. getRandomValues also
 // works when checking a LAN preview on a phone without HTTPS.
@@ -105,6 +106,11 @@ export function QuickAddPanel() {
 
     return (
         <div className="p-4 space-y-4">
+            <button type="button" onClick={()=>openPlot()}
+                className="w-full text-left px-3 py-3 rounded-lg border border-lime-200/25 bg-lime-200/5 text-sm text-lime-200">
+                人物、樂器、音箱與台板
+                <small className="block mt-1 text-gray-300">選模型後點台面放置，可拖曳或切換俯視。</small>
+            </button>
             {/* ── 向量建模場館 ── */}
             {PROCEDURAL_VENUES.length > 0 && (
                 <div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useStore, fovToFocal } from '@/store/useStore';
+import NextImage from 'next/image';
 import { ModelUploader } from './ModelUploader';
 import { TextureUploader } from './TextureUploader';
 import { LightingControls } from './LightingControls';
@@ -9,6 +10,7 @@ import ObjectInspector from './ObjectInspector';
 import { FloorPlanUploader } from './FloorPlanUploader';
 import CueManager from './CueManager';
 import { QuickAddPanel } from './QuickAddPanel';
+import { openPlot, usePlot } from '@/components/plot/session';
 import { StageLightingPanel } from './StageLightingPanel';
 import { R2VideoManager } from '@/components/client/R2VideoManager';
 import { GDriveVideoManager } from './GDriveVideoManager';
@@ -119,7 +121,7 @@ function ViewManager() {
                             {/* Thumbnail */}
                             <div className="w-12 h-8 bg-gray-700 rounded overflow-hidden flex-shrink-0">
                                 {view.thumbnail_url ? (
-                                    <img
+                                    <NextImage unoptimized width={48} height={32}
                                         src={view.thumbnail_url}
                                         alt={view.name}
                                         className="w-full h-full object-cover"
@@ -201,8 +203,9 @@ export default function AdminControls({ projectName, mode = 'free-test', project
     const params = useParams();
     const projectId = propProjectId || (params.id as string);
     const isVideoProgress = mode === 'video-progress';
+    const plotting = usePlot(p=>p.active);
+    const [folded,setFolded] = useState(false);
 
-    const storeMode = useStore((state) => state.mode);
     const startMode = useStore((state) => state.setMode);
     const gizmoEnabled = useStore((state) => state.gizmoEnabled);
     const setGizmoEnabled = useStore((state) => state.setGizmoEnabled);
@@ -214,13 +217,13 @@ export default function AdminControls({ projectName, mode = 'free-test', project
 
     // 場景中點擊模型選中時:自動展開 inspector 區塊並捲動到它,方便直接改數值
     useEffect(() => {
-        if (!selectedObjectId) return;
+        if (!selectedObjectId || plotting) return;
         setExpandedSections(prev => prev.includes('inspector') ? prev : [...prev, 'inspector']);
         // 等展開後捲動
         requestAnimationFrame(() => {
             inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         });
-    }, [selectedObjectId]);
+    }, [selectedObjectId,plotting]);
     const [shareToast, setShareToast] = useState(false);
     const setLoading = useStore((state) => state.setLoading);
 
@@ -255,7 +258,10 @@ export default function AdminControls({ projectName, mode = 'free-test', project
     };
 
     return (
-        <div className="absolute top-0 right-0 w-96 h-full bg-gray-900/95 overflow-y-auto text-white z-50 pointer-events-auto border-l border-gray-700">
+        <>
+        {folded && <button className="absolute z-[60] top-3 right-3 rounded-lg bg-gray-800 px-4 py-3 text-sm text-white"
+            onClick={()=>setFolded(false)}>展開後台</button>}
+        <div hidden={folded} className="absolute top-0 right-0 w-96 max-w-full h-full bg-gray-900/95 overflow-y-auto text-white z-50 pointer-events-auto border-l border-gray-700">
             {/* Share Toast */}
             {shareToast && (
                 <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-green-600 text-white px-4 py-2 rounded-lg z-[100] animate-pulse">
@@ -263,10 +269,12 @@ export default function AdminControls({ projectName, mode = 'free-test', project
                 </div>
             )}
 
-            <div className="sticky top-0 bg-gray-900 p-4 border-b border-gray-700 z-10">
-                <div className="flex justify-between items-center mb-3">
+            <div className="min-[520px]:sticky top-0 bg-gray-900 p-4 border-b border-gray-700 z-10">
+                <div className="flex flex-wrap gap-1 justify-between items-center mb-3">
                     <h2 className="text-xl font-bold">Admin Panel</h2>
                     <div className="flex gap-2">
+                        {!isVideoProgress && <button className="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded"
+                            onClick={()=>setFolded(true)}>收合</button>}
                         <a
                             href={isVideoProgress ? '/video-progress' : '/free-test'}
                             className="text-xs bg-gray-700 px-2 py-1 rounded hover:bg-gray-600 flex items-center"
@@ -327,6 +335,10 @@ export default function AdminControls({ projectName, mode = 'free-test', project
                 </div>
 
                 {/* Share Button */}
+                {!isVideoProgress && <button onClick={()=>openPlot()}
+                    className="w-full bg-[#c6ff61] text-[#151c0c] hover:bg-[#d3ff87] mb-2 py-2.5 rounded-lg font-semibold text-sm">
+                    舞台擺位 · 人物與器材
+                </button>}
                 {!isVideoProgress && (
                     <button
                         onClick={handleShare}
@@ -506,7 +518,7 @@ export default function AdminControls({ projectName, mode = 'free-test', project
                         </button>
                         {expandedSections.includes('inspector') && (
                             <div className="bg-gray-900 text-white rounded-lg">
-                                <ObjectInspector />
+                                <ObjectInspector placement={!isVideoProgress} />
                             </div>
                         )}
                     </div>
@@ -565,5 +577,6 @@ export default function AdminControls({ projectName, mode = 'free-test', project
                 )}
             </div>
         </div>
+        </>
     );
 }

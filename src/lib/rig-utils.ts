@@ -94,6 +94,13 @@ export function reparentTransform(
 
     const newPos = new THREE.Vector3(pos[0], pos[1], pos[2]).applyQuaternion(dq).add(dt);
 
+    // A flat stage turn has one editable axis. Decomposing 120° of yaw as
+    // (180°,60°,180°) makes the next +15° turn move the opposite way.
+    if (Math.abs(dq.x) < 1e-10 && Math.abs(dq.z) < 1e-10 && rot[0] === 0 && rot[2] === 0) {
+        const yaw = Math.atan2(delta.elements[8], delta.elements[10]);
+        return { pos: [newPos.x, newPos.y, newPos.z], rot: [0, rot[1] + yaw, 0] };
+    }
+
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2], 'XYZ'));
     const newQ = dq.clone().multiply(q);
     const newRot = new THREE.Euler().setFromQuaternion(newQ, 'XYZ');

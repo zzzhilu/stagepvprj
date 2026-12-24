@@ -2,6 +2,7 @@
 
 import { useStore } from '@/store/useStore';
 import { useState, useEffect } from 'react';
+import { usePlot } from '@/components/plot/session';
 
 export default function CueManager() {
     const cues = useStore((state) => state.cues);
@@ -19,6 +20,9 @@ export default function CueManager() {
 
     // Auto-Play State
     const [playingId, setPlayingId] = useState<string | null>(null);
+    useEffect(()=>usePlot.subscribe((plot,previous)=>{
+        if(plot.active && !previous.active) setPlayingId(null);
+    }),[]);
     const currentPlayIndex = cues.findIndex(c => c.id === playingId);
     const isPlaying = currentPlayIndex !== -1;
     useEffect(() => {

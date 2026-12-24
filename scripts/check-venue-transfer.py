@@ -27,8 +27,11 @@ with sync_playwright() as p:
         page.on('response', lambda r: replies.append(r) if r.status == 200 else None)
         page.goto(origin+'/'+path)
         page.wait_for_selector('canvas', timeout=30000)
-        if 'client' not in path:
+        if 'client' not in path and 'plot' not in path:
             page.get_by_role('button', name='暫停', exact=True).click()
+        if 'plot' in path:
+            for name in ['樂器','器材','台板','人物','俯視','正面']:
+                page.get_by_role('button', name=name, exact=True).first.click()
         page.wait_for_timeout(2400)
         for url in network:
             u = urlsplit(url)

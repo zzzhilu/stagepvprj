@@ -3,6 +3,7 @@ import { CONCERT_LIGHTS, DEFAULT_SPILL } from '@/lib/stage-lighting';
 import { persist, createJSONStorage, type PersistStorage } from 'zustand/middleware';
 import * as THREE from 'three';
 import { rebaseLinks, rebaseLightLink } from '@/lib/stage-links';
+import { capturePoses, followsCue, seedTrack } from '@/lib/stage-cue';
 import type { MaterialId, MaterialOverrides } from '@/lib/materials';
 import { nullLocalMatrix, nullWorldMatrix, reparentTransform, isSelfOrDescendant, rigValue, validRigTarget, withoutRigValues } from '@/lib/rig-utils';
 
@@ -14,6 +15,8 @@ export interface Instance {
     rot: [number, number, number];
     scale: [number, number, number];
 }
+
+export type ModelBox = {min:Instance['pos'];max:Instance['pos']};
 
 export interface ObjectTransform {
     id: string;
@@ -55,6 +58,8 @@ export interface StageObject {
     planarReflector?: boolean; // 舞台板反射:此物件材質上高度 = reflectorConfig.y 的朝上表面反射 LED(lib/planar-reflection.ts)
     reflectorConfig?: { w: number; d: number; x: number; y: number; z: number }; // 只用 y(反射面高度,公尺);w/d/x/z 為舊版反射板欄位,保留相容
     parentId?: string | null; // 掛載的 Null 節點或父物件 ID;一旦有 parent,instances 的 pos/rot 即為相對 parent 的本地座標
+    deckMount?: boolean; // 剛性跟隨台面，位置以台面中心為原點、公尺為單位
+    cueTransform?: boolean; // 未設定的既有專案沿用記錄位置、旋轉、縮放的行為
     curvature?: number; // [NEW] Arc curvature for projection screens (-1 to 1)
     ledResolution?: { w: number; h: number }; // LED 原生解析度(像素);跨排列共用,放進畫布時作為預設大小
 }
@@ -560,8 +565,8 @@ interface State {
     setActiveLedLayout: (id: string | null) => void;
 
     // 物件世界空間包圍盒快取(runtime-only,由渲染層計算後寫入,不同步)
-    objectBounds: Record<string, { min: [number, number, number]; max: [number, number, number] }>;
-    setObjectBounds: (objectId: string, min: [number, number, number], max: [number, number, number]) => void;
+    objectBounds: Record<string, ModelBox & { local?: ModelBox }>;
+    setObjectBounds: (objectId: string, min: Instance['pos'], max: Instance['pos'], local?: ModelBox) => void;
     setLedRect: (layoutId: string, objectId: string, patch: Partial<LedLayoutRect>) => void;
     setLedResolution: (objectId: string, w: number, h: number) => void;
     addLedToLayout: (layoutId: string, objectId: string) => void;
@@ -771,15 +776,7 @@ export const useStore = create<State>()(
 
             // --- Cue Actions ---
             addCue: (name) => set((state) => {
-                const transforms: ObjectTransform[] = state.stageObjects.map(obj => {
-                    const inst = obj.instances[0] || { pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
-                    return {
-                        id: obj.id,
-                        pos: inst.pos,
-                        rot: inst.rot,
-                        scale: inst.scale
-                    };
-                });
+                const transforms = capturePoses(state.stageObjects);
 
                 // Snapshot light states
                 const lightStates: StageLightState[] = state.stageLights.map(l => ({
@@ -791,8 +788,11 @@ export const useStore = create<State>()(
                     enabled: l.enabled,
                 }));
 
+                const stamp = 'cue_' + Date.now();
+                let id = stamp, suffix = 1;
+                while (state.cues.some(c => c.id === id)) id = stamp + '_' + suffix++;
                 const newCue: StageCue = {
-                    id: `cue_${Date.now()}`,
+                    id,
                     name,
                     transforms,
                     lightStates,
@@ -807,15 +807,6 @@ export const useStore = create<State>()(
             }),
 
             updateCue: (id) => set((state) => {
-                const transforms: ObjectTransform[] = state.stageObjects.map(obj => {
-                    const inst = obj.instances[0] || { pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
-                    return {
-                        id: obj.id,
-                        pos: inst.pos,
-                        rot: inst.rot,
-                        scale: inst.scale
-                    };
-                });
 
                 const lightStates: StageLightState[] = state.stageLights.map(l => ({
                     id: l.id,
@@ -828,7 +819,7 @@ export const useStore = create<State>()(
 
                 return {
                     cues: state.cues.map(c => c.id === id
-                        ? { ...c, transforms, lightStates, rigValues: snapshotRigValues(state.rigs, state.rigValues) }
+                        ? { ...c, transforms: capturePoses(state.stageObjects, c), lightStates, rigValues: snapshotRigValues(state.rigs, state.rigValues) }
                         : c)
                 };
             }),
@@ -857,7 +848,7 @@ export const useStore = create<State>()(
                     let moved = false;
                     const objects = state.stageObjects.map(obj => {
                         const t = transforms.get(obj.id);
-                        if (!t) return obj;
+                        if (!t || !followsCue(obj)) return obj;
                         const prev = obj.instances[0];
                         if (prev && t.pos.every((v,i) => v === prev.pos[i]) && t.rot.every((v,i) => v === prev.rot[i])
                             && t.scale.every((v,i) => v === prev.scale[i])) return obj;
@@ -958,16 +949,21 @@ export const useStore = create<State>()(
                 if (!child || (child.parentId ?? null) === parentId) return state;
                 if (parentId && (!state.stageObjects.some(o => o.id === parentId) ||
                     isSelfOrDescendant(state.stageObjects, childId, parentId))) return state;
-                return rebaseLinks(state, state.stageObjects.map(o => o.id === childId ? { ...o, parentId } : o));
+                return rebaseLinks(state, state.stageObjects.map(o => o.id === childId ? { ...o, parentId, deckMount: false } : o));
             }),
 
             addView: (view) => set((state) => ({ views: [...state.views, view] })),
 
-            updateObject: (id, patch) => set((state) => ({
-                stageObjects: state.stageObjects.map(obj =>
-                    obj.id === id ? { ...obj, ...patch, id: obj.id } : obj
-                )
-            })),
+            updateObject: (id, patch) => set((state) => {
+                let cues = state.cues;
+                const stageObjects = state.stageObjects.map(obj => {
+                    if (obj.id !== id) return obj;
+                    const updated = { ...obj, ...patch, id };
+                    if (patch.cueTransform === true && !followsCue(obj)) cues = seedTrack(cues, updated);
+                    return updated;
+                });
+                return { stageObjects, cues };
+            }),
 
             removeObject: (id) => set((state) => {
                 const removed = state.stageObjects.find(o => o.id === id);
@@ -979,7 +975,7 @@ export const useStore = create<State>()(
                     if (o.parentId !== id) return o;
                     const parentId = removed.parentId && removed.parentId !== id &&
                         !isSelfOrDescendant(state.stageObjects, o.id, removed.parentId) ? removed.parentId : null;
-                    return { ...o, parentId, rigMirror: !!removed.rigMirror };
+                    return { ...o, parentId, deckMount: !!(parentId && removed.deckMount), rigMirror: !!removed.rigMirror };
                 });
                 const result = rebaseLinks(state, objects, state.nulls, id);
                 return {
@@ -1052,7 +1048,7 @@ export const useStore = create<State>()(
                 if (!obj || (obj.parentId ?? null) === parentId) return state;
                 if (parentId && !state.nulls.some(n => n.id === parentId)) return state;
 
-                return rebaseLinks(state, state.stageObjects.map(o => o.id === objectId ? { ...o, parentId } : o));
+                return rebaseLinks(state, state.stageObjects.map(o => o.id === objectId ? { ...o, parentId, deckMount: false } : o));
             }),
 
             addRig: (rig) => set(state => {
@@ -1354,12 +1350,14 @@ export const useStore = create<State>()(
             setActiveLedLayout: (id) => set({ activeLedLayoutId: id }),
             setClientLayoutOverride: (id) => set({ clientLayoutOverride: id }),
 
-            setObjectBounds: (objectId, min, max) => set((state) => {
+            setObjectBounds: (objectId, min, max, local) => set((state) => {
                 const prev = state.objectBounds[objectId];
                 // 僅在實際變化時更新,避免無謂 re-render
                 if (prev && prev.min[0] === min[0] && prev.min[1] === min[1] && prev.min[2] === min[2]
-                    && prev.max[0] === max[0] && prev.max[1] === max[1] && prev.max[2] === max[2]) return {};
-                return { objectBounds: { ...state.objectBounds, [objectId]: { min, max } } };
+                    && prev.max[0] === max[0] && prev.max[1] === max[1] && prev.max[2] === max[2]
+                    && (!local || local.min.every((v,i)=> v===prev.local?.min[i]) &&
+                        local.max.every((v,i)=> v===prev.local?.max[i]))) return state;
+                return { objectBounds: { ...state.objectBounds, [objectId]: { min, max, local } } };
             }),
 
             // 設定 LED 原生解析度(物件屬性,跨排列共用)
