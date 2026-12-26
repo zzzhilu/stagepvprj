@@ -6,12 +6,16 @@ on:
 permissions:
   contents: read
 jobs:
-  mac-recording:
-    if: github.event.before == '0bc1d04aa563dcdf337c76fce5ce28d8c2047406' && github.repository == 'zzzhilu/stagepvprj'
+  mobile-preview:
+    if: github.event.before == '6bccbf5f71144592062b5af326bfbcbcfbb38c2a' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
-        host: [macos-15, macos-26]
+        include:
+          - { platform: iPhone, host: macos-15 }
+          - { platform: iPhone, host: macos-26 }
+          - { platform: iPad, host: macos-26 }
+          - { platform: iPad, host: macos-15 }
     runs-on: ${{ matrix.host }}
     timeout-minutes: 34
     steps:
@@ -25,9 +29,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-rigs.mp4","xb").write(movie_bytes())'
-          python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-tone.mp4","xb").write(movie_bytes(tone=True))'
-          printf '%s' '<!doctype html><title>StagePV canvas fixture</title><body></body>' > public/fixture-canvas.html
-      - name: Test restoration after capture and decode the saved take separately
+      - name: Verify first frame, paused seeks, lift cues and public scenes on mobile Safari
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
@@ -37,4 +39,4 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 2 -fsS -o /dev/null http://127.0.0.1:4321/safari-check.html
-          caffeinate -diu python3 -u scripts/check-mac-recording.py
+          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --movie --local --published --draft --extended
