@@ -83,32 +83,22 @@ def check_movie(driver, host, trace):
         return driver.js(READ+(COLORS if colors else 'return state;'))
 
     def press(text):
-        n=read()['clicks']
-        # The compact bar can expand after the browser finishes the command.
-        time.sleep(.25)
-        read()
-        ref=driver.call('/element',{'using':'css selector','value':'button[aria-label="'+text+'"]'})
-        driver.call('/element/'+ref['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
-        time.sleep(.3)
+        # Exercise the actual button at its visible hit target. Some iOS
+        # simulator runners spend longer dispatching a remote touch than the
+        # duration of this clip. This is a DOM test, not physical touch QA.
         selector=json.dumps('button[aria-label="'+text+'"]')
-        if read()['clicks']==n and driver.platform!='mac':
-            pos=driver.js('const b=document.querySelector('+selector+'); if(!b)return null;'+"""
-                const r=b.getBoundingClientRect(),x=Math.round(r.x+r.width*.5),y=Math.round(r.y+r.height*.5);
-                return b.contains(document.elementFromPoint(x,y))?{x,y}:null;
-            """)
-            if pos:
-                try:
-                    driver.call('/actions',{'actions':[{'id':'touch','type':'pointer','parameters':{'pointerType':'touch'},
-                        'actions':[{'type':'pointerMove','duration':0,'origin':'viewport',**pos},
-                                   {'type':'pointerDown','button':0},{'type':'pause','duration':80},
-                                   {'type':'pointerUp','button':0}]}]})
-                    time.sleep(.3)
-                except RuntimeError:
-                    trace('Movie touch','unavailable')
-        if read()['clicks']==n:
-            trace('Movie missed',text)
-            time.sleep(.25)
-            driver.js('document.querySelector('+selector+').click()')
+        for _ in range(8):
+            read()
+            time.sleep(.3)
+            if driver.js('const b=document.querySelector('+selector+'); if(!b||b.disabled)return false;'+"""
+                const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+                if(!b.contains(hit))return false;
+                b.click();
+                return true;
+            """):
+                trace('Movie button',text)
+                return
+        raise RuntimeError('Transport button was not reachable')
 
     def seek(value):
         driver.js("""document.querySelector('[aria-label="展開播放列"]')?.click()""")
@@ -224,3 +214,97 @@ def independent_movie(driver,host,trace):
     """)
     time.sleep(3)
     trace('Movie independent',driver.js(query))
+
+
+def check_recording(driver, host, trace):
+    """On a Mac, exercise the actual dialog and inspect the film in memory."""
+    if driver.platform!='mac' or host!='http://127.0.0.1:4321':
+        raise RuntimeError('Recording test restricted to the disposable local Mac fixture')
+    if not driver.js("""
+        if(location.hostname!=='127.0.0.1'||location.pathname!=='/simulation')return false;
+        document.querySelector('[aria-label="展開播放列"]')?.click();
+        return !!document.querySelector('canvas[data-engine]');
+    """):
+        raise RuntimeError('Local movie scene was not mounted')
+    time.sleep(.6)
+    trace('Movie capabilities',driver.js("""
+        return {capture:!!HTMLCanvasElement.prototype.captureStream,
+            record:!!window.MediaRecorder,mp4:!!window.MediaRecorder?.isTypeSupported('video/mp4'),
+            trigger:!!document.querySelector('button[aria-label="錄製舞台"]')};
+    """))
+    driver.js("""document.querySelector('button[aria-label="錄製舞台"]').click()""")
+    for _ in range(24):
+        time.sleep(.35)
+        if driver.js("""return !!document.querySelector('dialog[open] footer button:last-child:not(:disabled)')"""):
+            break
+    else:
+        raise RuntimeError('Recording settings not ready')
+    # Scope the download observer to a disposable test page. No filesystem,
+    # network service, customer document or permission prompt is needed.
+    driver.js("""
+        const script=document.createElement('script');
+        script.textContent=`{
+            const settings=document.querySelectorAll('dialog[open] select');
+            for(const [i,value] of [[1,'720'],[2,'mute']]){
+                settings[i].value=value;
+                settings[i].dispatchEvent(new Event('change',{bubbles:true}));
+            }
+            const click=HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click=function(){
+                if(!this.download||!this.href.startsWith('blob:'))return click.call(this);
+                HTMLAnchorElement.prototype.click=click;
+                const result={};
+                const mark=()=>document.documentElement.dataset.taken=JSON.stringify(result);
+                fetch(this.href).then(r=>r.blob()).then(file=>{
+                    result.size=file.size; result.mime=file.type;
+                    const v=document.createElement('video');
+                    v.muted=true; v.playsInline=true; v.preload='auto';
+                    v.style.cssText='position:fixed;width:2px;height:2px;top:0;left:0';
+                    document.body.appendChild(v);
+                    v.onerror=()=>{result.error=v.error?.code||1;mark()};
+                    v.onloadedmetadata=()=>{
+                        result.seconds=v.duration; result.resolution=[v.videoWidth,v.videoHeight];
+                        v.currentTime=1;
+                    };
+                    v.onseeked=()=>{
+                        const c=document.createElement('canvas'); c.width=160;c.height=90;
+                        const ctx=c.getContext('2d'); ctx.drawImage(v,0,0,160,90);
+                        const p=ctx.getImageData(0,0,160,90).data,colors=[0,0,0];
+                        for(let i=0;i<p.length;i+=4){
+                            for(let j=0;j<3;j++)if(p[i+j]>140&&p[i+j]>p[i+(j+1)%3]+65&&p[i+j]>p[i+(j+2)%3]+65)colors[j]++;
+                        }
+                        if(v.currentTime<5){result.first=colors;v.currentTime=7;}
+                        else {result.later=colors;URL.revokeObjectURL(v.src);v.remove();mark()}
+                    };
+                    v.src=URL.createObjectURL(file);
+                }).catch(()=>{result.error='film';mark()});
+            };
+        }`;
+        document.head.appendChild(script);script.remove();
+    """)
+    time.sleep(.45)
+    start=driver.call('/element',{'using':'css selector','value':'dialog[open] footer button:last-child'})
+    driver.call('/element/'+start['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
+    during=None
+    for _ in range(60):
+        time.sleep(.7)
+        s=driver.js("""
+            const c=document.querySelector('canvas[data-engine]'),d=document.documentElement.dataset;
+            return {state:d.stageTake||null,dimensions:[c.width,c.height],cursor:getComputedStyle(c).cursor,
+                hidden:getComputedStyle(document.querySelector('[aria-label="錄製舞台"]')).visibility==='hidden',
+                output:d.taken?JSON.parse(d.taken):null,issue:document.querySelector('dialog[open] [role="status"]')?.textContent};
+        """)
+        if not during and s.get('state')=='recording':
+            during=s
+            trace('Movie capture',s)
+        if s.get('output') or s.get('issue'):
+            break
+    trace('Movie film',s)
+    output=s.get('output') or {}
+    if not during or not during['hidden'] or during['cursor']!='none' or during['dimensions']!=[1280,720]:
+        raise RuntimeError('Mac did not reach the clean recording canvas')
+    if output.get('resolution')!=[1280,720] or abs((output.get('seconds') or 0)-10)>.5:
+        raise RuntimeError('Mac film has missing or incorrect metadata')
+    if not all(n>30 for n in [output['first'][0], output['later'][1], output['later'][2]]):
+        raise RuntimeError('Mac recording did not reproduce the test panels')
+    trace('Movie recorded',True)

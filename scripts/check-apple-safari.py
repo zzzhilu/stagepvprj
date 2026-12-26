@@ -613,7 +613,7 @@ if __name__=='__main__':
     failures=0
     try:
         if opts.movie:
-            from apple_movie import check_movie,independent_movie
+            from apple_movie import check_movie,independent_movie,check_recording
             from apple_quick import diagnose
             for fn in ((check_movie,) if opts.published else (check_movie, quick_preview)):
                 try:
@@ -636,6 +636,12 @@ if __name__=='__main__':
                                 diagnose(driver,HOST,trace,variant)
                             except Exception as error:
                                 trace('Probe unavailable',str(error)[:150])
+            if opts.platform=='mac' and opts.local:
+                try:
+                    check_recording(driver,HOST,trace)
+                except Exception as error:
+                    trace('Failed example',['recording',str(error)[:240]])
+                    failures+=1
             if not opts.published:
                 sys.exit(1 if failures else 0)
             # Never load the test movie on the public origin. A fresh origin
