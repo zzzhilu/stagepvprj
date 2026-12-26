@@ -6,16 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  public-demo:
-    if: github.event.before == '029592dd00c4aa120f914ae49f05af3ec7ee5c92' && github.repository == 'zzzhilu/stagepvprj'
+  mac-recording:
+    if: github.event.before == '72252fa243fd4f3deb973f9a5e9a2fe4110e8cd4' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { platform: iPhone, host: macos-15 }
-          - { platform: iPhone, host: macos-26 }
-          - { platform: iPad, host: macos-26 }
-          - { platform: mac, host: macos-26 }
+        host: [macos-15, macos-26]
     runs-on: ${{ matrix.host }}
     timeout-minutes: 34
     steps:
@@ -29,7 +25,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-rigs.mp4","xb").write(movie_bytes())'
-      - name: Check local playback and the public StagePV examples in Apple Safari
+          printf '%s' '<!doctype html><title>StagePV canvas fixture</title><body></body>' > public/fixture-canvas.html
+      - name: Compare independent color cards with the local StagePV recorder
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
@@ -39,4 +36,4 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 2 -fsS -o /dev/null http://127.0.0.1:4321/safari-check.html
-          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --movie --local --published --draft --extended
+          python3 -u scripts/check-mac-recording.py

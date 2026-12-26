@@ -136,6 +136,61 @@ test('an old project with only side views frames its deck and LED, ignoring the 
     assert.ok((shot.position[2]+6)*Math.tan(20*Math.PI/180)*16/9>12);
 });
 
+test('automatic front uses the audience side of a reversed show without editing its saved cameras', () => {
+    const alternate = {id:'angle',name:'A',camera:{...current,position:[21,8,-20]}};
+    const reverse = {id:'axial',name:'B',camera:{position:[.4,7,-30],target:[.3,9,1],fov:47}};
+    const s = {views:[alternate,reverse],stageObjects:[],objectBounds:{}};
+    const shot = () => recordingShot(s,'front',current);
+    assert.deepEqual(shot(),{position:[.3,7,-30],target:[.3,9,1],fov:47});
+    assert.equal(reverse.camera.position[0],.4);
+    assert.deepEqual(recordingShot(s,'view:angle',current),alternate.camera);
+    // On a two-sided show use the conventional side unless explicitly named.
+    s.views.push({id:'third',name:'C',camera:front});
+    assert.deepEqual(shot(),front);
+    reverse.name='正面';
+    assert.deepEqual(shot(),reverse.camera);
+    s.views=[alternate];
+    assert.ok(shot().position[2]<current.target[2]);
+    s.stageObjects=[{type:'stage',id:'deck',model_path:'deck.glb'}];
+    s.objectBounds.deck={min:[-5,0,7],max:[5,1,13]};
+    assert.ok(shot().position[2]<7);
+    s.views=[{...alternate,camera:{...current,position:[25,4,-4]}}];
+    assert.ok(shot().position[2]>13);
+    s.views=[];
+    assert.ok(shot().position[2]>13);
+});
+
+test('fit clipped LED edges on an automatic shot only, excluding venue geometry and backstage screens', () => {
+    const shot = {position:[0,3,10],target:[0,3,0],fov:34};
+    const view = {id:'one',name:'Camera 1',camera:shot};
+    const screen = {id:'screen',type:'static_LED',material_id:'emissive'};
+    const s = {views:[view],stageObjects:[screen,{...screen,id:'hall',type:'venues'},{...screen,id:'rear'}],
+        objectBounds:{screen:{min:[-9,0,0],max:[9,7,0]},hall:{min:[-120,0,0],max:[120,45,5]},
+            rear:{min:[-100,0,20],max:[100,20,21]}}};
+    const take = (mode='front') => recordingShot(s,mode,shot);
+    const fitted = take();
+    assert.deepEqual(fitted.position,shot.position);
+    assert.ok(fitted.fov>55 && fitted.fov<60);
+    assert.deepEqual(take('view:one'),shot);
+    assert.deepEqual(take('current'),shot);
+    assert.equal(shot.fov,34);
+    view.name='FOH';
+    assert.deepEqual(take(),shot);
+    view.name='Camera 1';
+    s.objectBounds.screen={min:[-2,2,0],max:[2,5,0]};
+    assert.deepEqual(take(),shot);
+    s.objectBounds.screen.max[1]=12;
+    assert.ok(take().fov>83);
+    s.objectBounds.screen.max[1]=14;
+    assert.ok(take().fov>90);
+    assert.deepEqual(take().position,shot.position);
+    s.objectBounds.screen.max[1]=180;
+    assert.equal(take().fov,110);
+    assert.deepEqual(take().position,shot.position);
+    view.camera={...shot,fov:120};
+    assert.deepEqual(take(),view.camera);
+});
+
 test('an obsolete camera unmount cannot detach a replacement canvas controller', () => {
     const key = {}, camera = {};
     const old = registerStageCamera(key,{});

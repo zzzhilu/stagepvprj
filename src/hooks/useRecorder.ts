@@ -64,7 +64,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         if (recorder && recorder.state !== 'inactive') recorder.stop();
         else if (!started) finish();
     };
-    const fail = () => stop(new Error('影片、音軌或繪圖連線中斷，請檢查來源後再試。'));
+    const sourceFailed = () => stop(new Error('來源影片無法繼續播放。請先確認這台裝置能播放影片，再重試。'));
     const check = () => {
         if (error) throw error;
         if (action.aborted || closed) throw abort();
@@ -96,7 +96,9 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         if (recorder?.state === 'recording') recorder.pause();
         document.title = 'Ⅱ 等待影片 · StagePV';
         clearTimeout(timeout);
-        if (!document.hidden) timeout = setTimeout(fail, 90000);
+        if (!document.hidden) timeout = setTimeout(() => {
+            stop(new Error('影片已等待超過 90 秒。請檢查網路和影片存取權限。'));
+        }, 90000);
     }
     function resume() {
         if (document.hidden || closed) return;
@@ -106,7 +108,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
     const visibility = () => {
         if (!started || closed) return;
         if (document.hidden) { suspend(); video.pause(); }
-        else { void video.play().then(resume, fail); }
+        else { void video.play().then(resume, sourceFailed); }
     };
     const stopOnRoute = useStore.subscribe((s, prior) => {
         if (s.activeContentId !== clip.id || s.cameraStreamActive || stageSessionId() !== session ||
@@ -136,8 +138,10 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         window.addEventListener('beforeunload', e => {
             if (started && !closed) { e.preventDefault(); e.returnValue = true; }
         }, { signal });
-        canvas.addEventListener('webglcontextlost', fail, { signal });
-        video.addEventListener('error', fail, { signal });
+        canvas.addEventListener('webglcontextlost', () => {
+            stop(new Error('3D 繪圖中斷。請等舞台畫面恢復後再試，或改用較低畫質。'));
+        }, { signal });
+        video.addEventListener('error', sourceFailed, { signal });
         cancelRigAnimation();
         if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
         video.pause();
@@ -182,7 +186,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
             file.push(e.data, () => stop(new Error('檔案寫入太慢或空間不足，請改用其他磁碟。')));
         };
         recorder.onstop = finish;
-        recorder.onerror = fail;
+        recorder.onerror = () => stop(new Error('瀏覽器無法編碼這段錄影。請改用其他畫質或瀏覽器再試。'));
         video.addEventListener('waiting', suspend, { signal });
         video.addEventListener('playing', resume, { signal });
         video.addEventListener('timeupdate', lastFrame, { signal });
