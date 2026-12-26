@@ -28,17 +28,35 @@ import { defaultFinish, finishAtlas, skinLayer, type Finish } from '@/lib/proced
 import { PROCEDURAL_VENUES } from '@/lib/procedural';
 import { ARENA, DOME, concertPlan, concertViews, type ConcertView } from '@/lib/procedural/venues/layouts';
 import type { VenueLayout } from '@/lib/procedural/types';
-import { isMobileDevice } from '@/lib/device';
+import { isAppleWebKit, isMobileDevice } from '@/lib/device';
+import { syncWebKitFrame } from '@/lib/webkit-frame';
 import { TMC_DECK, TMC_GRID_BOTTOM } from '@/lib/procedural/venues/tmc-rig';
 import { CONCERT_LIGHTS, DEFAULT_SPILL, WORK_LIGHTS } from '@/lib/stage-lighting';
 
 export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL = false) {
     const mobile = isMobileDevice();
-    const renderer = new T.WebGPURenderer({ antialias: !mobile, forceWebGL });
+    const webkit = isAppleWebKit(navigator.userAgent);
+    const useGL = forceWebGL || (webkit && !navigator.gpu);
+    const renderer = new T.WebGPURenderer({ antialias: !mobile, forceWebGL: useGL });
+    if (webkit && useGL) {
+        // Three's WebGPU renderer doesn't forward preserveDrawingBuffer to
+        // the GL fallback. Configure that specific canvas before it is used.
+        const gl = renderer.domElement.getContext('webgl2', {
+            alpha: true, antialias: !mobile, depth: true, stencil: false, preserveDrawingBuffer: true,
+        });
+        if (!gl || gl.isContextLost()) throw new Error('WebGL 2 unavailable');
+    }
     await renderer.init();
     if (signal.aborted) {
         renderer.dispose();
         return;
+    }
+    const gpu = 'isWebGPUBackend' in renderer.backend;
+    if (webkit && !gpu && !useGL) {
+        // The browser advertises WebGPU but denied the adapter. Let the
+        // page retry in explicit WebGL mode before any scene is attached.
+        renderer.dispose();
+        throw new Error('Retry with a persistent WebGL buffer');
     }
     const canvas = renderer.domElement;
     host.appendChild(canvas);
@@ -64,7 +82,6 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     placeholder.colorSpace = T.SRGBColorSpace;
     const sample = texture(placeholder as T.Texture);
     const custom = uniform(0);
-    const gpu = 'isWebGPUBackend' in renderer.backend;
     function readSignal(coords: T.Node) {
         const pixel = sample.sample(coords);
         return pixel.rgb.mul(pixel.a);
@@ -487,11 +504,13 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     controls.addEventListener('change', onCameraChange);
     document.addEventListener('visibilitychange', visibility);
     resize();
+    const stopSync = webkit && !gpu ? syncWebKitFrame(canvas, request) : undefined;
     signal.addEventListener(
         'abort',
         () => {
             generation++;
             cancelAnimationFrame(frame);
+            stopSync?.();
             observer.disconnect();
             document.removeEventListener('visibilitychange', visibility);
             controls.removeEventListener('change', onCameraChange);

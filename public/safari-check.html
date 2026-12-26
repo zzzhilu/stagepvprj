@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>StagePV · 裝置檢查</title>
+<style>
+:root{font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark;--teal:#73eed7;--ink:#f1f5fa;--muted:#a6b2c2;--line:#2a3442}
+*{box-sizing:border-box}
+body{margin:0;background:#090e15;color:var(--ink)}
+main{max-width:1140px;margin:auto;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+header,.bar,li{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;padding:2px 0 16px;border-bottom:1px solid var(--line)}
+header b{font-size:19px}header span{color:#b9a5ff}a{color:var(--teal);font-size:14px;text-underline-offset:4px}
+h1,p,ol{margin:0}h1{font-size:clamp(24px,3vw,34px);line-height:1.38}
+p{color:var(--muted);font-size:15px}#status{margin:8px 0 18px;min-height:1.6em}
+button{background:#182434;border:1px solid #37465c;border-radius:10px;min-height:44px;padding:8px 15px;font:inherit;color:var(--ink);font-weight:600;cursor:pointer}
+#start,button[aria-pressed=true]{background:var(--teal);color:#092622;border-color:transparent}
+button:disabled{opacity:.6;cursor:wait}button:focus-visible,a:focus-visible{outline:2px solid orange;outline-offset:3px}
+.grid{display:grid;grid-template-columns:minmax(290px,.86fr) minmax(0,1.64fr);gap:26px;align-items:start;margin:28px 0}
+ol{padding:0;list-style:none;margin-top:20px}li{justify-content:space-between;border-bottom:1px solid var(--line);padding:13px 0;font-size:15px}
+li b{font-size:14px;font-weight:500;color:var(--muted)}li b[data-state=good]{color:var(--teal)}li b[data-state=issue]{color:#ffd18b}
+#screen{display:grid;place-items:center;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#05080c;height:clamp(470px,68vh,710px);height:clamp(470px,68dvh,710px);position:relative}
+iframe{display:block;border:0;width:100%;height:100%;pointer-events:none;position:absolute;top:0;left:0}
+#screen p{padding:24px;max-width:30em;text-align:center}
+#verify p{color:var(--ink);margin:10px 0 8px}
+#verify button{font-size:14px}#note{margin-top:13px;font-size:14px;color:#ffd18b}
+footer{display:flex;gap:12px 20px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px}
+footer p{font-size:13px;margin-right:auto}textarea{background:#0e1724;color:var(--ink);font:14px/1.6 system-ui;width:100%;height:10rem;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px}
+@media(max-width:810px){header{padding-bottom:10px}.grid{display:flex;flex-direction:column;gap:16px;margin:16px 0}.grid>div{width:100%}#screen{height:clamp(335px,50vh,540px);height:clamp(335px,50dvh,540px)}#status{margin:4px 0 12px}li{font-size:14px;padding:7px 0}ol{margin-top:12px}.grid>div:first-child{display:contents}#preview{order:1}#detail{order:2}#panel{width:100%}#detail{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<header><b>Stage<span>PV</span>　2.0</b><a href="/v2/client">開啟客戶示範 ↗</a></header>
+<div class="grid">
+<div>
+<section id="panel">
+<h1>這台裝置能看舞台嗎？</h1>
+<p id="status" role="status">用公開示範測試 3D、Cue 與燈光。請保持此頁開啟。</p>
+<div class="bar"><button id="start" type="button">開始檢查</button><button id="copy" type="button" hidden>複製結果</button></div>
+</section>
+<section id="detail">
+<ol aria-label="測試結果">
+<li>北流舞台 · WebGL 2<b>待測</b></li>
+<li>切換 Cue · 機關升降<b>待測</b></li>
+<li>視窗縮放 · 畫面恢復<b>待測</b></li>
+<li>小巨蛋 · LED 與暗場<b>待測</b></li>
+<li>工作燈 · 台面亮度<b>待測</b></li>
+</ol>
+<p id="note"></p>
+<textarea id="summary" aria-label="可複製的檢查結果" readonly hidden></textarea>
+</section>
+</div>
+<div id="preview">
+<div id="screen"><p>測試時會載入北流與小巨蛋，LED 會從亮轉暗，再切換工作燈。</p></div>
+<section id="verify" hidden>
+<p>你現在看得到藍橘色的 LED 和舞台嗎？</p>
+<div class="bar"><button type="button" aria-pressed="false">看得到</button><button type="button" aria-pressed="false">黑畫面或不完整</button></div>
+</section>
+</div>
+</div>
+<footer><p>不開啟客戶專案。檢測結果只留在這個分頁，沒有自動回傳。</p><a href="/v2/design">AI 草稿</a><a href="/v2/plot?ensemble=orchestra">管弦試排</a></footer>
+</main>
+<script>
+'use strict'
+const $=selector=>document.querySelector(selector)
+const rows=Array.from(document.querySelectorAll('li b'))
+const answers=Array.from(document.querySelectorAll('#verify button'))
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+const tile=document.createElement('canvas')
+tile.width=64
+tile.height=40
+const cpu=tile.getContext('2d',{willReadFrequently:true})
+let frame, human, step
+const doc=()=>frame?.contentDocument
+const select=selector=>doc()?.querySelector(selector)
+const button=label=>Array.from(doc()?.querySelectorAll('button')||[]).find(el=>el.textContent.trim()===label)
+function mark(i,text,state=''){
+    rows[i].textContent=text
+    rows[i].dataset.state=state
+}
+function begin(i,text){
+    step=i
+    $('#status').textContent=text
+    mark(i,'檢查中')
+}
+const pass=()=>mark(step,'通過','good')
+function preview(path){
+    frame=document.createElement('iframe')
+    frame.title='StagePV 公開示範'
+    frame.inert=true
+    frame.tabIndex=-1
+    frame.src=path
+    $('#screen').replaceChildren(frame)
+}
+async function until(check,message,timeout=24000){
+    const end=performance.now()+timeout
+    do{
+        if(!document.hidden){
+            const value=check()
+            if(value)return value
+        }
+        await wait(320)
+    }while(performance.now()<end)
+    throw Error(message)
+}
+// Only sample the two built-in demonstrations here. These reads never run in
+// the editor, viewer or normal animation loop.
+function pixels(){
+    const el=select('canvas[data-engine]')
+    if(!el)return null
+    const gl=el.getContext('webgl2')
+    if(!gl||gl.isContextLost()||!gl.drawingBufferWidth||!gl.drawingBufferHeight)return null
+    if(gl.getParameter(gl.FRAMEBUFFER_BINDING))return null
+    let total=0,cool=0,warm=0
+    function add(r,g,b){
+        total+=Math.max(r,g,b)
+        if(b>140&&b-r>68&&g>54)cool++
+        if(r>140&&r-b>68&&g>44)warm++
+    }
+    try{
+        cpu.clearRect(0,0,64,40)
+        cpu.drawImage(el,0,0,64,40)
+        const buf=cpu.getImageData(0,0,64,40).data
+        for(let i=0;i<buf.length;i+=4)add(buf[i],buf[i+1],buf[i+2])
+    }catch{
+        const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight
+        const row=new Uint8Array(w*4)
+        for(let j=0;j<40;j++){
+            gl.readPixels(0,Math.floor((j+.5)*h/40),w,1,gl.RGBA,gl.UNSIGNED_BYTE,row)
+            for(let i=0;i<64;i++){
+                const k=Math.floor((i+.5)*w/64)*4
+                add(row[k],row[k+1],row[k+2])
+            }
+        }
+    }
+    return {total,led:cool>3&&warm>3,w:el.width,h:el.height}
+}
+function stage(){
+    const data=pixels()
+    return data?.led&&data
+}
+function describe(){
+    const ok=rows.filter(b=>b.dataset.state==='good').length
+    const visible=human===1?'畫面不完整':human===0?'已目視確認':'請確認預覽中的實際畫面'
+    $('#status').textContent=ok+' / 5 項通過，'+visible+'。'
+    if(human===1)$('#note').textContent='即使資料能畫出來，顯示仍有問題。請使用系統瀏覽器，關閉其他 3D 分頁後重試。'
+    else if(ok===5)$('#note').textContent='這次檢查限公開示範，未測客戶影片、登入或雲端儲存。'
+}
+async function run(){
+    $('#start').disabled=true
+    $('#copy').hidden=$('#summary').hidden=$('#verify').hidden=true
+    $('#note').textContent=''
+    human=-1
+    answers.forEach(b=>b.setAttribute('aria-pressed','false'))
+    rows.forEach((_,i)=>mark(i,'待測'))
+    let issue=''
+    try{
+        begin(0,'正在載入北流示範，檢查藍橘色 LED。')
+        preview('/v2/client')
+        const before=await until(stage,'北流示範未讀到彩色畫面。請檢查網路與 WebGL 2 支援。')
+        pass()
+        begin(1,'切到第二個 Cue，檢查升降台和旋轉角度。')
+        select('.stage-views [title="展開面板"]')?.click()
+        const next=await until(()=>doc()?.querySelectorAll('button[title^="Cue "]')[1],'未展開 Cue 面板。',5000)
+        next.click()
+        await wait(1500)
+        const raised=await until(()=>{
+            const vals=Array.from(doc().querySelectorAll('.stage-rig-row input[type="range"]'),e=>Number(e.value))
+            const now=stage()
+            return vals.includes(2.35)&&vals.includes(-24)&&now&&Math.abs(now.total-before.total)>100&&now
+        },'未確認機關位置或畫面變化。',6000)
+        pass()
+        begin(2,'縮放預覽，再檢查 3D 畫面是否恢復。')
+        frame.style.width='86%'
+        const small=await until(()=>{const s=stage();return s&&s.w<raised.w&&s},'縮小後未能讀到舞台。',7000)
+        frame.style.width='100%'
+        await wait(720)
+        await until(()=>{const s=stage();return s&&s.w>small.w&&Math.abs(s.w-raised.w)<4},'還原尺寸後未能讀到舞台。',7000)
+        pass()
+    }catch(e){
+        issue=e.message
+        mark(step,'需確認','issue')
+        for(let i=step+1;i<3;i++)mark(i,'未測')
+    }
+    try{
+        begin(3,'載入小巨蛋草稿，切換樂手站位後關閉 LED。')
+        preview('/v2/design')
+        const lit=await until(()=>button('關測試圖')&&stage(),'小巨蛋示範未讀到彩色畫面。')
+        select('[aria-label="切換 Cue"] button:nth-child(2)')?.click()
+        await wait(1000)
+        button('關測試圖')?.click()
+        await wait(650)
+        const dark=await until(()=>{
+            const p=pixels()
+            return select('[aria-label="切換 Cue"] button:nth-child(2)[aria-pressed="true"]')&&p&&p.total>0&&p.total<lit.total*.8&&p
+        },'未確認關屏後的暗場。',6000)
+        pass()
+        begin(4,'打開工作燈，比對台面亮度。')
+        button('開工作燈')?.click()
+        await wait(750)
+        await until(()=>button('回到暗場')&&pixels()?.total>dark.total*1.5,'未確認開工作燈後的亮度。',6000)
+        button('回到暗場').click()
+        button('開測試圖')?.click()
+        await until(stage,'工作燈關閉後未確認 LED 恢復。',6500)
+        pass()
+    }catch(e){
+        mark(step,'需確認','issue')
+        if(step===3)mark(4,'未測')
+        issue+=(issue?' ':'')+e.message
+    }
+    $('#note').textContent=issue
+    $('#start').textContent='重新檢查'
+    $('#start').disabled=false
+    $('#verify').hidden=$('#copy').hidden=false
+    describe()
+}
+$('#start').onclick=run
+answers.forEach((btn,i)=>btn.onclick=()=>{
+    human=i
+    answers.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+    $('#summary').hidden=true
+    describe()
+})
+$('#copy').onclick=async()=>{
+    const version=/Version\/([\d.]+).*Safari\//.exec(navigator.userAgent)
+    const browser=version?'Safari '+version[1]:'網頁瀏覽器'
+    const text=['StagePV 2.0 · '+browser+' · '+innerWidth+' × '+innerHeight,
+        ...rows.map(b=>b.parentElement.firstChild.textContent+'　'+b.textContent),
+        '目視　'+(answers[human]?.textContent||'尚未確認')].join('\n')
+    try{
+        await navigator.clipboard.writeText(text)
+        $('#copy').textContent='已複製'
+        setTimeout(()=>$('#copy').textContent='複製結果',1800)
+    }catch{
+        $('#summary').value=text
+        $('#summary').hidden=false
+        $('#summary').select()
+    }
+}
+</script></body></html>

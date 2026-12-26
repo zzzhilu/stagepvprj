@@ -5,9 +5,9 @@ import { Canvas } from '@react-three/fiber';
 import type { Group } from 'three';
 import { StageModels } from '@/components/canvas/StageModels';
 import { KitRenderer } from '@/components/canvas/KitRenderer';
-import { WebKitCanvasSync } from '@/components/canvas/WebKitCanvasSync';
+import { useCanvasRecovery, WebKitCanvasSync } from '@/components/canvas/WebKitCanvasSync';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
-import { isMobileDevice } from '@/lib/device';
+import { isAppleWebKit, isMobileDevice } from '@/lib/device';
 import { PlotScene } from './PlotScene';
 
 const kitOnly = () => KitRenderer;
@@ -18,6 +18,10 @@ const kitOnly = () => KitRenderer;
 export function RehearsalStage() {
     const models = useMemo(() => new Map<string, Group>(), []);
     const mobile = isMobileDevice();
+    const recovery = useCanvasRecovery();
+    // WebKit can drop the composited frame when the canvas changes size.
+    // Keep the last frame for the one-off sync on rotation and tab restore.
+    const retainFrame = typeof navigator !== 'undefined' && isAppleWebKit(navigator.userAgent);
     return (
         <ErrorBoundary
             fallback={
@@ -27,7 +31,13 @@ export function RehearsalStage() {
             }
         >
             <Canvas
-                gl={{ antialias: !mobile, powerPreference: 'high-performance', alpha: false }}
+                key={recovery.attempt}
+                gl={{
+                    antialias: !mobile,
+                    powerPreference: 'high-performance',
+                    alpha: false,
+                    preserveDrawingBuffer: retainFrame,
+                }}
                 frameloop="demand"
                 camera={{ position: [0, 5, 10], fov: 50 }}
                 dpr={mobile ? [1, 1.5] : [1, 2]}
@@ -43,8 +53,9 @@ export function RehearsalStage() {
                 </mesh>
                 <StageModels models={models} plotting envMap={null} rendererFor={kitOnly} />
                 <PlotScene />
-                <WebKitCanvasSync />
+                <WebKitCanvasSync report={recovery.report} />
             </Canvas>
+            {recovery.notice}
         </ErrorBoundary>
     );
 }

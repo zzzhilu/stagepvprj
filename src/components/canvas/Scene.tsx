@@ -8,7 +8,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { setCanvasRef } from '@/components/client/VideoControls';
 import { isMobileDevice } from '@/lib/device';
-import { WebKitCanvasSync } from './WebKitCanvasSync';
+import { useCanvasRecovery, WebKitCanvasSync } from './WebKitCanvasSync';
 
 function LoadingFallback() {
     return (
@@ -101,9 +101,11 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
     // 行動裝置畫質降載開關:只在「手機/平板」生效,桌機維持完整畫質。
     // 裝置類型一個 session 內不變,故只在掛載時判定一次(Scene 為 ssr:false,僅 client 執行)。
     const [isMobile] = useState<boolean>(() => isMobileDevice());
+    const recovery = useCanvasRecovery();
 
-    return (
+    return (<>
         <Canvas
+            key={recovery.attempt}
             gl={{
                 antialias: !isMobile, // 桌機維持 MSAA；手機關閉(SMAA 後處理已涵蓋抗鋸齒,省 backbuffer 記憶體)
                 powerPreference: 'high-performance',
@@ -129,7 +131,8 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
 
             <Preload all />
             <CanvasRefCapture />
-            <WebKitCanvasSync />
+            <WebKitCanvasSync report={recovery.report} />
         </Canvas>
-    );
+        {recovery.notice}
+    </>);
 }
