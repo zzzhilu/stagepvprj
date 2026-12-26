@@ -43,6 +43,9 @@ info.webgl = !!gl && !gl.isContextLost();
 if (!info.webgl) return info;
 info.preserved = !!gl?.getContextAttributes()?.preserveDrawingBuffer;
 info.buffer = [canvas.width,canvas.height];
+info.drawing = [gl.drawingBufferWidth,gl.drawingBufferHeight];
+info.gpu = gl.getParameter(gl.RENDERER);
+info.glError = gl.getError();
 const rect=canvas.getBoundingClientRect();
 info.viewport=[rect.left/innerWidth,rect.top/innerHeight,rect.width/innerWidth,rect.height/innerHeight];
 test.width=64; test.height=40;
@@ -72,9 +75,63 @@ try {
             }
         }
         info.bright=lit;info.peak=max;info.total=sum;
-    }catch(ignored) {}
+    }catch(readError) { info.fallbackError=readError.name; }
 }
 return info;
+"""
+
+# A separate known draw on the same browser. No scene imports, textures,
+# external requests, libraries, transforms or shaders from the application.
+GL_CONTROL = """
+const result = [];
+for (const aa of [false,true]) {
+    const c=document.createElement('canvas');
+    c.width=128;
+    c.height=96;
+    c.style.cssText="position:fixed;top:0;left:"+(aa?130:0)+"px;z-index:99999;";
+    document.body.appendChild(c);
+    const state={msaa:aa};
+    result.push(state);
+    try {
+        const gl=c.getContext('webgl2',{alpha:false,antialias:aa,preserveDrawingBuffer:true});
+        if(!gl) { state.support=false; continue; }
+        state.drawing=[gl.drawingBufferWidth,gl.drawingBufferHeight];
+        state.gpu=gl.getParameter(gl.RENDERER);
+        const read=()=>{
+            const p = new Uint8Array(4);
+            gl.readPixels(64,48,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);
+            return Array.from(p);
+        };
+        gl.clearColor(0,1,0,1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        state.green=read();
+        const program=gl.createProgram();
+        for(const [type,source] of [
+            [gl.VERTEX_SHADER,'#version 300 es\\nvoid main(){vec2 pt=vec2(gl_VertexID==1?3.0:-1.0,gl_VertexID==2?3.0:-1.0);gl_Position=vec4(pt,0.,1.);}'],
+            [gl.FRAGMENT_SHADER,'#version 300 es\\nprecision highp float;out vec4 color;void main(){color=vec4(1.,0.,1.,1.);}']
+        ]){
+            const shader=gl.createShader(type);
+            gl.shaderSource(shader,source);
+            gl.compileShader(shader);
+            if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)){
+                state.shaderFail=gl.getShaderInfoLog(shader)?.slice(0,100);
+            }
+            gl.attachShader(program,shader);
+        }
+        gl.linkProgram(program);
+        state.link=gl.getProgramParameter(program,gl.LINK_STATUS);
+        gl.useProgram(program);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+        state.magenta=read();
+        state.glError=gl.getError();
+        state.lost=gl.isContextLost();
+        const test=document.createElement('canvas').getContext('2d');
+        test.drawImage(c,0,0);
+        state.copy=Array.from(test.getImageData(64,48,1,1).data);
+    }catch(e){state.exception=e.name;}
+    finally {c.remove();}
+}
+return result;
 """
 
 def trace(label, data):
@@ -150,10 +207,18 @@ def simulator(device):
         raise RuntimeError('No compatible iOS Simulator runtime installed')
     runtime,row=max(options,key=lambda v:(v[0],v[1]['name'].startswith(('iPhone 16','iPad Pro','iPhone 17'))))
     trace('Simulator', [runtime.rsplit('.',1)[-1],row['name']])
-    if row['state']!='Booted':
-        subprocess.run(['xcrun','simctl','bootstatus',row['udid'],'-b'],check=True,timeout=260,
-                       stdout=subprocess.DEVNULL)
+    # Start the Simulator UI before safaridriver's short session timeout.
+    subprocess.run(['open','-a','Simulator','--args','-CurrentDeviceUDID',row['udid']],
+                   check=True, timeout=80)
+    subprocess.run(['xcrun','simctl','bootstatus',row['udid'],'-b'],check=True,timeout=400,
+                   stdout=subprocess.DEVNULL)
     trace('Simulator booted',row['name'])
+    try:
+        subprocess.run(['xcrun','simctl','launch',row['udid'],'com.apple.mobilesafari'],
+                       check=True, timeout=120, stdout=subprocess.DEVNULL)
+        time.sleep(7)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        trace('Safari launch pending',row['name'])
     return row['udid']
 
 def simulator_visual(device_id, draft):
@@ -167,7 +232,7 @@ def simulator_visual(device_id, draft):
         image=Path(temp)/'scene.png'
         bmp=Path(temp)/'scene.bmp'
         for route in ['/v2/client']+(['/v2/design'] if draft else []):
-            subprocess.run(['xcrun','simctl','openurl',device_id,HOST+route],check=True,timeout=50)
+            subprocess.run(['xcrun','simctl','openurl',device_id,HOST+route],check=True,timeout=120)
             results=[]
             for delay in (15,12,18):
                 time.sleep(delay)
@@ -236,7 +301,8 @@ def scene_pixels(driver):
                     warm+=1
                 samples.append(max(r,g,b))
         if samples:
-            state.update(visible=[cool,warm],screenTotal=sum(samples),visibleSamples=len(samples))
+            state.update(visible=[cool,warm],screenTotal=sum(samples),visibleSamples=len(samples),
+                         levels=len(set(samples)))
             if state.get('readError') or not state.get('total'):
                 state.update(total=sum(samples),peak=max(samples),bright=sum(v>12 for v in samples))
     except Exception as error:
@@ -248,27 +314,33 @@ def sample(driver, path):
     first=time.monotonic()
     while True:
         state=driver.js(SAMPLE)
-        if path.startswith('/v2/plot') and state['canvas'] and state.get('webgl') and not state.get('preserved') and state['controls']>5:
+        elapsed=time.monotonic()-first
+        if path.startswith('/v2/plot') and state['canvas'] and state.get('webgl') and state['controls']>5:
             # The placement canvas releases its backbuffer after each frame.
             # Count this as a controls / WebGL check, not a pixel comparison.
-            time.sleep(2)
+            time.sleep(4)
             state=scene_pixels(driver)
             trace('Plot controls',state)
             if state['error'] or state['overflow']:
                 raise RuntimeError('Placement interface error')
+            if state.get('levels',0)<16:
+                raise RuntimeError('Could not verify a rendered plot in the screenshot')
             return
-        if state.get('webgl') and (state.get('peak',0)>40 or time.monotonic()-first>5):
+        if state.get('webgl') and (state.get('peak',0)>40 or elapsed>5):
             time.sleep(2)
             state=scene_pixels(driver)
-            if state.get('visible') and min(state['visible'])<3 and time.monotonic()-first<38:
+            if state.get('visible') and min(state['visible'])<3 and time.monotonic()-first<28:
                 continue
             break
         if time.monotonic()-first>42:
             break
         time.sleep(1.25)
     trace('Scene',state)
-    if not state['canvas'] or not state.get('webgl') or state.get('bright',0)<=20 or state['error'] or state['overflow'] or (state.get('visible') and min(state['visible'])<3):
-        raise RuntimeError('The stage did not pass the visible WebGL frame checks')
+    # Keep testing the controls if rendering fails, but never count a UI-only
+    # check as a successful frame test.
+    frame_ok=(state['canvas'] and state.get('webgl') and state.get('bright',0)>20
+              and not state['error'] and not state['overflow']
+              and min(state.get('visible',[0]))>=3)
     if path.startswith('/v2/client'):
         if state['cues']==0:
             driver.js("""document.querySelector('.stage-views [title="展開面板"]')?.click()""")
@@ -281,6 +353,14 @@ def sample(driver, path):
         time.sleep(2.5)
         after=scene_pixels(driver)
         trace('Client Cue 2',after)
+        driver.js("""document.querySelector('[title="展開機關面板"]')?.click()""")
+        time.sleep(.75)
+        slider=driver.js("""return [...document.querySelectorAll('.stage-rig-row input[type="range"]')].map(el=>Number(el.value))""")
+        trace('Client rig values',slider)
+        if not any(abs(v-2.35)<.001 for v in slider) or -24 not in slider:
+            raise RuntimeError('Cue 2 rig values were not applied')
+        if not frame_ok:
+            raise RuntimeError('The client stage did not pass the visible WebGL frame checks')
         if not after['webgl'] or after.get('total')==state.get('total') or after['error']:
             raise RuntimeError('No rendered Cue change')
     if path=='/v2/design':
@@ -295,13 +375,17 @@ def sample(driver, path):
         time.sleep(2)
         dark=scene_pixels(driver)
         trace('Dark HDRI',dark)
-        if not dark['webgl'] or dark['error'] or dark.get('total',0)<=0 or dark['total']>=state['total']*.85:
-            raise RuntimeError('No visible change after switching off test card')
         driver.js("""[...document.querySelectorAll('button')].find(b=>b.innerText==='開工作燈').click()""")
-        time.sleep(1.7)
+        time.sleep(2.5)
         work=scene_pixels(driver)
         trace('Work lights',work)
-        if work['total']<=dark['total'] or not work['webgl']:
+        enabled=driver.js("""return ['回到暗場','開測試圖'].every(t=>[...document.querySelectorAll('button')].some(b=>b.innerText===t))""")
+        trace('Draft Cue and controls',enabled)
+        if not frame_ok:
+            raise RuntimeError('The draft did not pass the visible WebGL frame checks')
+        if not dark['webgl'] or dark['error'] or dark.get('total',0)<=0 or dark['total']>=state['total']*.85:
+            raise RuntimeError('No visible change after switching off test card')
+        if not enabled or work['total']<=dark['total'] or not work['webgl']:
             raise RuntimeError('Work light toggle failed')
 
 if __name__=='__main__':
@@ -324,13 +408,19 @@ if __name__=='__main__':
         else:
             raise RuntimeError('The public design example was not yet released')
     device_id=simulator(opts.platform) if opts.platform!='mac' else None
-    try:
-        driver=WebDriver(opts.platform,device_id)
-    except Exception as exc:
-        trace('Driver unavailable',str(exc)[:320])
-        if device_id:
+    for attempt in range(2):
+        try:
+            driver=WebDriver(opts.platform,device_id)
+            break
+        except Exception as exc:
+            trace('Driver unavailable',str(exc)[:320])
+            if not device_id:
+                raise
+            if not attempt:
+                time.sleep(18)
+                continue
             simulator_visual(device_id,opts.draft)
-        raise
+            raise
     try:
         routes=['/v2/client','/v2/plot?ensemble=orchestra']
         if opts.draft:
@@ -342,6 +432,7 @@ if __name__=='__main__':
             except Exception as exc:
                 trace('Failed example',[route,str(exc)[:400]])
                 failures+=1
+        trace('WebGL control',driver.js(GL_CONTROL))
         sys.exit(1 if failures else 0)
     finally:
         driver.close()
