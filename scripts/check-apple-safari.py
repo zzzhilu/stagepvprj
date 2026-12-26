@@ -19,7 +19,8 @@ import time
 import urllib.error
 import urllib.request
 
-HOST = 'https://stagepv.toolbox.zzzhi.art'
+PUBLIC_SITE = 'https://stagepv.toolbox.zzzhi.art'
+HOST = PUBLIC_SITE
 # Use an independent 2D sample of the WebGL backbuffer (preserved by StagePV).
 # A canvas element alone doesn't prove that a real frame made it to the GPU.
 SAMPLE = """
@@ -258,7 +259,7 @@ def simulator(device):
     try:
         subprocess.run(['xcrun','simctl','launch',row['udid'],'com.apple.mobilesafari'],
                        check=True, timeout=120, stdout=subprocess.DEVNULL)
-        time.sleep(7)
+        time.sleep(14)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         trace('Safari launch pending',row['name'])
     return row['udid']
@@ -570,8 +571,11 @@ if __name__=='__main__':
     parser.add_argument('--draft',action='store_true')
     parser.add_argument('--extended',action='store_true',help='Include fast venue preview and device check')
     parser.add_argument('--movie',action='store_true',help='Run only the isolated movie and venue tests')
+    parser.add_argument('--published',action='store_true',help='Check the deployed public examples after the local video')
     parser.add_argument('--local',action='store_true',help='Use a disposable Next.js build on loopback port 4321')
     opts=parser.parse_args()
+    if opts.published and not (opts.movie and opts.local):
+        parser.error('--published requires --movie --local')
     if opts.local:
         HOST='http://127.0.0.1:4321'
         with urllib.request.urlopen(HOST+'/safari-check.html',timeout=15) as response:
@@ -602,16 +606,16 @@ if __name__=='__main__':
             if not device_id:
                 raise
             if not attempt:
-                time.sleep(18)
+                time.sleep(44)
                 continue
             simulator_visual(device_id,opts.draft)
             raise
+    failures=0
     try:
         if opts.movie:
             from apple_movie import check_movie,independent_movie
             from apple_quick import diagnose
-            failures=0
-            for fn in (check_movie, quick_preview):
+            for fn in ((check_movie,) if opts.published else (check_movie, quick_preview)):
                 try:
                     if fn==quick_preview:
                         driver.call('/frame',{'id':None})
@@ -632,7 +636,13 @@ if __name__=='__main__':
                                 diagnose(driver,HOST,trace,variant)
                             except Exception as error:
                                 trace('Probe unavailable',str(error)[:150])
-            sys.exit(1 if failures else 0)
+            if not opts.published:
+                sys.exit(1 if failures else 0)
+            # Never load the test movie on the public origin. A fresh origin
+            # also keeps the isolated project's localStorage out of the demo.
+            driver.call('/frame',{'id':None})
+            HOST=PUBLIC_SITE
+            trace('Testing public examples',HOST)
         if opts.platform=='mac':
             try:
                 driver.call('/url',{'url':'about:blank'})
@@ -647,7 +657,6 @@ if __name__=='__main__':
             routes.append('/v2/design')
         if opts.extended:
             routes.extend(['/v2','/safari-check.html'])
-        failures=0
         for route in routes:
             try:
                 sample(driver, route)

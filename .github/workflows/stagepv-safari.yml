@@ -7,12 +7,13 @@ permissions:
   contents: read
 jobs:
   public-demo:
-    if: github.event.before == '92284f67ffd8b964be03fd830d850f53a868093b' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == '0acbbf7a5126fba828ee812a661f67841e773f06' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
         include:
           - { platform: iPhone, host: macos-15 }
+          - { platform: iPhone, host: macos-26 }
           - { platform: iPad, host: macos-15 }
     runs-on: ${{ matrix.host }}
     timeout-minutes: 26
@@ -27,7 +28,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-rigs.mp4","xb").write(movie_bytes())'
-      - name: Check the isolated production build in Apple Safari
+      - name: Check the isolated video and the released public examples in Apple Safari
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
@@ -37,4 +38,4 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 2 -fsS -o /dev/null http://127.0.0.1:4321/safari-check.html
-          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --movie --local
+          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --movie --local --published --draft --extended
