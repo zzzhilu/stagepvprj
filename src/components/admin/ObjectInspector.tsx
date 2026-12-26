@@ -344,7 +344,8 @@ export function ObjectInspector({placement=false}:{placement?:boolean}) {
 
                         {/* Scale Controls */}
                         <div className="space-y-2">
-                            <label className="text-xs text-gray-400 font-bold">縮放 (Scale)</label>
+                            <label className="text-xs text-gray-400 font-bold">{selectedObject.model_path === '__truss__'
+                                ? '桁架尺寸 (m)　X 長度 · Y 高 · Z 深' : '縮放 (Scale)'}</label>
                             <div className="grid grid-cols-3 gap-2">
                                 {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
                                     <div key={axis} className="space-y-1">

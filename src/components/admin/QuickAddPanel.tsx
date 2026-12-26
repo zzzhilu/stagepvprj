@@ -6,6 +6,9 @@ import { PRESET_MODELS, type PresetModel } from '@/lib/presets';
 import { defaultFinish } from '@/lib/procedural/finishes';
 import { PROCEDURAL_VENUES, procPath } from '@/lib/procedural';
 import { openPlot } from '@/components/plot/session';
+import { trussObject } from '@/lib/design/truss';
+import { mainDeck, surfaces } from '@/lib/plot/surfaces';
+import { plotSpace } from '@/lib/plot/space';
 
 // Generate IDs only for an explicit add action. getRandomValues also
 // works when checking a LAN preview on a phone without HTTPS.
@@ -35,6 +38,16 @@ export function QuickAddPanel() {
     const parentCandidates = stageObjects.filter(
         obj => obj.model_path === '__box__' || obj.model_path === '__projection_screen__' || obj.type === 'prop' || obj.type === 'stage'
     );
+
+    const handleAddTruss = () => {
+        const state = useStore.getState();
+        const deck = mainDeck(surfaces(state, plotSpace(state)));
+        const [x, y, z] = deck.center;
+        const half = Math.max(1, Math.min(6, deck.width / 2));
+        const id = quickId('truss');
+        addObject(trussObject(id, '舞台桁架', [x - half, z], [x + half, z], y + 8));
+        useStore.setState({ selectedObjectId: id, selectedNullId: null });
+    };
 
     const handleAddBox = () => {
         const id = quickId('box');
@@ -110,6 +123,11 @@ export function QuickAddPanel() {
                 className="w-full text-left px-3 py-3 rounded-lg border border-lime-200/25 bg-lime-200/5 text-sm text-lime-200">
                 人物、樂器、音箱與台板
                 <small className="block mt-1 text-gray-300">選模型後點台面放置，可拖曳或切換俯視。</small>
+            </button>
+            <button type="button" onClick={handleAddTruss}
+                className="w-full text-left px-3 py-3 rounded-lg border border-sky-200/25 bg-sky-200/5 text-sm text-sky-200">
+                ＋ 舞台桁架 Truss
+                <small className="block mt-1 text-gray-300">預設在台面上方 8 m。可調長度、斷面與機關。</small>
             </button>
             {/* ── 向量建模場館 ── */}
             {PROCEDURAL_VENUES.length > 0 && (

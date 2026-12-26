@@ -2,12 +2,14 @@
 
 import { useStore } from '@/store/useStore';
 import { useState, useRef } from 'react';
+import { PlanAlignment } from './PlanAlignment';
 
 export function FloorPlanUploader() {
     const floorPlanTextureUrl = useStore((state) => state.floorPlanTextureUrl);
     const setFloorPlanTexture = useStore((state) => state.setFloorPlanTexture);
     const setLoading = useStore((state) => state.setLoading);
     const stageObjects = useStore((state) => state.stageObjects);
+    const registration = useStore(s => s.floorRegistration);
 
     const [uploading, setUploading] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -39,7 +41,6 @@ export function FloorPlanUploader() {
             const url = await getDownloadURL(storageRef);
 
             setFloorPlanTexture(url);
-            console.log('Floor plan texture uploaded:', url);
         } catch (error) {
             console.error('Floor plan upload failed:', error);
             alert(`上傳失敗: ${error instanceof Error ? error.message : '未知錯誤'}`);
@@ -70,8 +71,14 @@ export function FloorPlanUploader() {
         setFloorPlanTexture(null);
     };
 
-    // Don't show if no floor plan object exists
-    if (!hasFloorPlan) return null;
+    const align = <PlanAlignment registration={registration} existing={floorPlanTextureUrl}
+        commit={floorRegistration => useStore.setState({floorRegistration})} />;
+    if (!hasFloorPlan) return (
+        <details className="rounded-lg bg-gray-900 p-3 text-white" open={!!registration}>
+            <summary className="cursor-pointer text-sm font-semibold py-1">平面圖{registration?' · 已對位':' · 本機對位'}</summary>
+            <div className="pt-2">{align}</div>
+        </details>
+    );
 
     return (
         <div className="bg-gray-900 rounded-lg p-4 space-y-3">
@@ -145,6 +152,7 @@ export function FloorPlanUploader() {
                 </div>
             )}
 
+            {align}
             <input
                 ref={fileInputRef}
                 type="file"

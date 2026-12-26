@@ -1,7 +1,7 @@
 
 import type { Timestamp, WithFieldValue } from 'firebase/firestore';
 import { db } from './firebase';
-import { DEFAULT_SPILL } from './stage-lighting';
+import { NEW_PROJECT_LIGHTING } from './stage-lighting';
 import { collection, addDoc, doc, getDoc, updateDoc, deleteDoc, query, orderBy, getDocs, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { clientPatch, clientResult, EditConflict, type ClientLists } from './client-edits';
 import type { StageObject, CameraView, ContentTexture, R2Video, SpotLightConfig, StageLight, NullNode, RigControl, StageCue, VideoFolder, GDriveVideo, LedLayout } from '@/store/useStore';
@@ -25,6 +25,7 @@ export interface ProjectState {
     activeLedLayoutId?: string | null;
     gdriveFolders?: Record<string, string>; // GDrive folders mapping
     floorPlanTextureUrl?: string | null;
+    floorRegistration?: import('./design/plan').Registration | null;
     // Lighting & Post-processing settings (synced to client)
     ambientIntensity?: number;
     directionalIntensity?: number;
@@ -96,7 +97,8 @@ export const ProjectService = {
                 contentTextures: [],
                 activeViewId: null,
                 activeContentId: null,
-                ledSpillIntensity: DEFAULT_SPILL,
+                ...NEW_PROJECT_LIGHTING,
+                stageLights: [],
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
             };
@@ -117,7 +119,7 @@ export const ProjectService = {
         try {
             const projectsRef = collection(db, 'projects');
             const docRef = await addDoc(projectsRef, {
-                ...state,
+                ...stripUndefined(state),
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
             });

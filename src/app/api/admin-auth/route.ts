@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { ADMIN_TOKEN_HEADER } from '@/lib/admin-client';
 import { isAdminPassword, isValidAdminToken, makeAdminToken } from '@/lib/admin-auth-server';
 
 /**
@@ -32,6 +33,6 @@ export async function POST(req: NextRequest) {
 
 // 驗證 token 是否有效(前端重新載入時用,避免每次重打密碼)
 export async function GET(req: NextRequest) {
-    const token = req.nextUrl.searchParams.get('token');
+    const token = req.headers.get(ADMIN_TOKEN_HEADER) ?? req.nextUrl.searchParams.get('token');
     return NextResponse.json({ ok: isValidAdminToken(token) });
 }

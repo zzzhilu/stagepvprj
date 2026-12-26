@@ -1,0 +1,53 @@
+{
+  "format": "StagePV.design.1",
+  "name": "小巨蛋｜樂團換位與升降示範",
+  "venue": "taipei-arena",
+  "layout": "end",
+  "house": {"stage":false,"floor":true,"overhead":true,"pa":true},
+  "plan": {"size":[1200,850],"anchors":[{"pixel":[160,700],"world":[-11,0]},{"pixel":[1040,700],"world":[11,0]},{"pixel":[160,180],"world":[-11,-13]},{"pixel":[1040,180],"world":[11,-13]}],"y":1.4,"opacity":0.4},
+  "decks": [
+    {"id":"main","name":"主舞台","corners":[[160,180],[1040,700]],"y":0,"height":1.4},
+    {"id":"drumDeck","name":"鼓台升降","corners":[[520,320],[680,440]],"y":1.4,"height":0.35},
+    {"id":"keysDeck","name":"鍵盤台","at":[-5,1.4,-7.5],"size":[3,0.35,2.4]}
+  ],
+  "trusses": [
+    {"id":"rear","name":"後桁架","pixels":[[200,252],[1000,252]],"y":9,"section":[0.52,0.52]},
+    {"id":"front","name":"前桁架","from":[-10,-1.5],"to":[10,-1.5],"y":8.5,"section":[0.4,0.4]},
+    {"id":"sideL","name":"左側桁架","pixels":[[200,268],[200,624]],"y":8.75,"section":[0.4,0.4]},
+    {"id":"sideR","name":"右側桁架","pixels":[[1000,268],[1000,624]],"y":8.75,"section":[0.4,0.4]}
+  ],
+  "screens": [{"id":"wall","name":"主 LED","at":[0,5.1,-12],"size":[16,6.4],"resolution":[3200,1280]}],
+  "testCard": true,
+  "models": [
+    {"id":"lead","kind":"singer","name":"主唱","pixel":[600,640],"y":1.4},
+    {"id":"gt","kind":"guitar","name":"吉他手","pixel":[440,536],"y":1.4,"yaw":15},
+    {"id":"bass","kind":"bass","name":"貝斯手","pixel":[760,536],"y":1.4,"yaw":-15},
+    {"id":"sax","kind":"sax","at":[6.4,1.4,-4.8],"yaw":-20},
+    {"id":"violin","kind":"violin","at":[5.4,1.4,-7.4],"yaw":-25},
+    {"id":"music","kind":"musicStand","at":[5.1,1.4,-6.7],"yaw":155},
+    {"id":"drummer","kind":"drummer","on":"drumDeck","at":[0,0,0]},
+    {"id":"piano","kind":"keys","on":"keysDeck","at":[0,0,0],"yaw":15},
+    {"id":"amp","kind":"amp","on":"keysDeck","at":[-1.07,0,-0.55],"led":0.25},
+    {"id":"monitor","kind":"wedge","at":[0,1.4,-0.45],"yaw":180}
+  ],
+  "rigs": [{"id":"lift","name":"鼓台升降","target":"drumDeck","type":"translation","axis":"y","min":0,"max":1.2,"default":0}],
+  "formations": [
+    {"id":"band","moves":[{"id":"gt","pixel":[440,536],"y":1.4},{"id":"bass","pixel":[760,536],"y":1.4}]},
+    {"id":"solo","moves":[{"id":"gt","at":[-1.6,1.4,-1.7],"yaw":20},{"id":"bass","at":[2.7,1.4,-2.9],"yaw":-25},{"id":"lead","at":[1.1,1.4,-1.4],"yaw":-12}]}
+  ],
+  "cues": [
+    {"id":"open","name":"01｜開場","formation":"band","rigs":{"lift":0}},
+    {"id":"feature","name":"02｜樂團前移","formation":"solo","rigs":{"lift":1.2}},
+    {"id":"saxSolo","name":"03｜薩克斯風獨奏","formation":"band","moves":[{"id":"sax","at":[1.8,1.4,-1.75],"yaw":-12},{"id":"lead","at":[-1.4,1.4,-1.5]}],"rigs":{"lift":0.4}},
+    {"id":"return","name":"04｜回位","formation":"band"}
+  ],
+  "views": [
+    {"id":"frontView","name":"觀眾正面","eye":[0,5.1,19],"target":[0,4,-6.5],"fov":35},
+    {"id":"sideView","name":"鼓台側視","eye":[10,5.5,4],"target":[0,2.5,-7.5],"fov":48},
+    {"id":"topView","name":"台面俯視","eye":[0,27,-6.49],"target":[0,1.4,-6.5],"fov":42}
+  ],
+  "review": [
+    "此為示意案。舞台尺寸、吊點、桁架高度及機關行程均為演示假設，待以實際圖面核對。",
+    "固定鼓手和鍵盤手跟隨各自台板。主唱、吉他、貝斯與薩克斯風手依 Cue 換位。"
+  ]
+}

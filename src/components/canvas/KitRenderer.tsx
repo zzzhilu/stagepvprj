@@ -4,6 +4,8 @@ import * as T from 'three';
 import { useStore, type StageObject } from '@/store/useStore';
 import { kitId } from '@/lib/stage-kit';
 import { kitGeometry, retainGeometry } from '@/lib/procedural/band';
+import { TRUSS } from '@/lib/design/truss';
+import { trussGeometry } from '@/lib/procedural/truss';
 import { applyMaterialOverrides, createMaterial, MATERIAL_LIBRARY } from '@/lib/materials';
 import { attachProbe } from '@/lib/probe-material';
 import { setPlanarReflection } from '@/lib/planar-reflection';
@@ -14,16 +16,18 @@ export function KitRenderer({ object, envMap }: { object: StageObject; envMap?: 
     const perfect = useStore((s) => s.perfectRenderEnabled);
     const invalidate = useThree((s) => s.invalidate);
     const id = kitId(object.model_path) ?? 'stand';
-    const geometry = kitGeometry(id);
+    const truss = object.model_path === TRUSS;
+    const [l, h, d] = object.instances[0]?.scale ?? [1, 1, 1];
+    const geometry = useMemo(() => truss ? trussGeometry(l, h, d) : kitGeometry(id), [truss, l, h, d, id]);
     const material = useMemo(() => {
         if (mode === 'wireframe') return new T.MeshBasicMaterial({ wireframe: true, color: 0x00ffff });
         if (mode === 'clay') return new T.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.8 });
         const mat = createMaterial(object.material_id);
-        mat.side = T.FrontSide;
+        mat.side = truss ? T.DoubleSide : T.FrontSide;
         mat.shadowSide = T.BackSide;
-        mat.vertexColors = true;
+        mat.vertexColors = !truss;
         return mat;
-    }, [mode, object.material_id]);
+    }, [mode, object.material_id, truss]);
     useEffect(() => retainGeometry(geometry), [geometry]);
     useEffect(() => () => material.dispose(), [material]);
     useLedReceiver(mode === 'beauty' && !!object.receiveLed, material, object.ledResponse);
@@ -33,7 +37,7 @@ export function KitRenderer({ object, envMap }: { object: StageObject; envMap?: 
         // Matte grey is the original palette. Other finishes tint the baked colours.
         applyMaterialOverrides(
             material,
-            object.material_id === 'matteGray' ? { ...def, color: '#ffffff' } : def,
+            !truss && object.material_id === 'matteGray' ? { ...def, color: '#ffffff' } : def,
             object.materialOverrides
         );
         setPlanarReflection(material, perfect && !!object.planarReflector);
@@ -42,6 +46,7 @@ export function KitRenderer({ object, envMap }: { object: StageObject; envMap?: 
             return attachProbe(material, envMap, object.materialOverrides?.envMapIntensity ?? 0.8);
     }, [
         object.material_id,
+        truss,
         object.materialOverrides,
         material,
         perfect,

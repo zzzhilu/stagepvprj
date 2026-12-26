@@ -4,6 +4,7 @@ import { useStore } from '@/store/useStore';
 import { useState } from 'react';
 
 const ENV_PRESETS = [
+    { id: 'concert', name: '演出暗場 · 本機 HDRI' },
     { id: 'studio', name: '攝影棚' },
     { id: 'city', name: '城市' },
     { id: 'sunset', name: '日落' },

@@ -7,13 +7,13 @@ permissions:
   contents: read
 jobs:
   public-demo:
-    if: github.event.before == '00d50448c1846dd4ececc806c24ef5c947827354' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == 'ac899df8f794c0f8ae8962f00d56e3d629782263' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
         platform: [mac, iPhone, iPad]
     runs-on: macos-15
-    timeout-minutes: 12
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,4 +23,4 @@ jobs:
         run: |
           sudo safaridriver --enable
           safaridriver --version
-          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}"
+          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --draft

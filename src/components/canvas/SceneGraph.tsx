@@ -1,6 +1,8 @@
 import { OrbitControls, PerspectiveCamera, useProgress } from '@react-three/drei';
 import { useStore } from '@/store/useStore';
 import { StageModels } from './StageModels';
+import { DrawingOverlay } from './DrawingOverlay';
+import { fitFov } from '@/lib/design/framing';
 import { pickRenderer } from './pick-renderer';
 import { isDeck } from '@/lib/stage-kit';
 import { PaperFigureRenderer } from './PaperFigureRenderer';
@@ -320,6 +322,9 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
         endFov: number;
     } | null>(null);
 
+    const activeCamera = views.find(v => v.id === activeViewId)?.camera;
+    const targetFov = useThree(s => activeCamera
+        ? fitFov(activeCamera.fov, s.size.width / s.size.height, activeCamera.frameAspect) : undefined);
     // Initialize camera animation when view changes
     useEffect(() => {
         if (!activeViewId || !controlsRef.current || !cameraRef.current) return;
@@ -336,12 +341,12 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
             startTarget: controlsRef.current.target.clone(),
             endTarget: new THREE.Vector3(...view.camera.target),
             startFov: cameraRef.current.fov,
-            endFov: view.camera.fov,
+            endFov: targetFov ?? view.camera.fov,
         };
         // Update store FOV immediately so UI reflects target
-        setFov(view.camera.fov);
+        setFov(targetFov ?? view.camera.fov);
         requestFrame();
-    }, [activeViewId, views, requestFrame, setFov]);
+    }, [activeViewId, views, requestFrame, setFov, targetFov]);
 
     // Run animation in useFrame for sync with render loop
     useFrame(({ invalidate, gl, scene }) => {
@@ -493,6 +498,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
             {/* Stage Light System - dynamic lights only in Perfect Render */}
             <StageLightRenderer models={models} />
             <StageModels envMap={realtimeEnvMap} models={models} plotting={!!plot} rendererFor={pickRenderer} />
+            <DrawingOverlay />
 
             {/* Ground plane - simple dark surface */}
             <mesh userData={{ isStageSurface: true }} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>

@@ -108,7 +108,7 @@ export default function ProjectDashboard() {
             }
         }, 100); // Update every 100ms for smooth animation
 
-        setLongPressTimer(interval as any);
+        setLongPressTimer(interval);
     };
 
     const handleLongPressEnd = () => {
@@ -120,9 +120,9 @@ export default function ProjectDashboard() {
         setLongPressProgress(0);
     };
 
-    const formatDate = (timestamp: any) => {
+    const formatDate = (timestamp: ProjectSummary['createdAt'] | number | string) => {
         if (!timestamp) return 'Unknown';
-        const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+        const date = typeof timestamp === 'object' ? timestamp.toDate() : new Date(timestamp);
         return date.toLocaleDateString('zh-TW', {
             year: 'numeric',
             month: '2-digit',
@@ -144,12 +144,16 @@ export default function ProjectDashboard() {
             <div className="relative z-10 px-8 py-12">
                 {/* Header */}
                 <div className="max-w-6xl mx-auto mb-12">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap gap-4 items-center justify-between">
                         <div>
                             <h1 className="text-4xl font-bold text-white mb-2">專案管理</h1>
                             <p className="text-gray-400">管理您的舞台視覺預覽專案</p>
                         </div>
-                        <div className="flex gap-3">
+                        <div className="flex gap-3 flex-wrap">
+                            <Link href="/v2/design" prefetch={false}
+                                className="px-4 py-3 rounded-lg border border-teal-200/40 text-teal-100 hover:bg-teal-200/10">
+                                AI 草稿
+                            </Link>
                             <Link
                                 href="/"
                                 className="px-6 py-3 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"

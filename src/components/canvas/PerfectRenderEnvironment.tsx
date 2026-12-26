@@ -2,7 +2,14 @@
 
 import { Environment, ContactShadows } from '@react-three/drei';
 import { useStore } from '@/store/useStore';
-import { useState, Suspense, Component, ReactNode } from 'react';
+import { useEffect, useState, Suspense, Component, ReactNode } from 'react';
+import { concertHdri } from '@/lib/procedural/concert-hdri';
+
+function ConcertEnvironment({ intensity }: { intensity: number }) {
+    const [map] = useState(concertHdri);
+    useEffect(() => () => map.dispose(), [map]);
+    return <Environment map={map} environmentIntensity={intensity} background={false} />;
+}
 
 // Valid drei Environment presets
 type EnvPreset = 'apartment' | 'city' | 'dawn' | 'forest' | 'lobby' | 'night' | 'park' | 'studio' | 'sunset' | 'warehouse';
@@ -48,14 +55,14 @@ class EnvErrorBoundary extends Component<{ children: ReactNode; onRetry: () => v
 /**
  * PerfectRenderEnvironment - 完美渲染模式專用環境組件
  * 
- * 只在 perfectRenderEnabled 為 true 時渲染，包含：
+ * 暗場 HDRI 可在輕量模式使用。其餘預設與陰影在完美渲染時啟用。
  * 1. HDR 環境映射（IBL）- 提供真實環境反射
  * 2. 可控聚光燈（原生 Three.js spotLight，不渲染可見錐體）
  * 3. 接觸陰影 - 柔和的地面陰影
  */
 export function PerfectRenderEnvironment({ mobile }: { mobile: boolean }) {
     const perfectRenderEnabled = useStore((state) => state.perfectRenderEnabled);
-    const envPreset = useStore((state) => state.envPreset) as EnvPreset;
+    const envPreset = useStore((state) => state.envPreset);
     const envIntensity = useStore((state) => state.envIntensity);
     const contactShadow = useStore((state) => state.contactShadow);
 
@@ -68,10 +75,10 @@ export function PerfectRenderEnvironment({ mobile }: { mobile: boolean }) {
     // 材質編譯瞬間讀到的值取決於掛載時序 —— 這個競態正是「載入即開啟完美渲染
     // 光照錯誤、需手動重開」的根因。單一路徑(composer 內)= 結果與時序無關。
 
-    if (!perfectRenderEnabled) return null;
+    if (!perfectRenderEnabled && envPreset !== 'concert') return null;
 
     // Validate preset
-    const safePreset = VALID_PRESETS.includes(envPreset) ? envPreset : 'studio';
+    const safePreset = VALID_PRESETS.find((value) => value === envPreset) ?? 'studio';
 
     return (
         <>
@@ -80,19 +87,19 @@ export function PerfectRenderEnvironment({ mobile }: { mobile: boolean }) {
                 場景照常顯示(不阻斷、不整頁報錯),載入完成後反射自動補上。 */}
             <EnvErrorBoundary onRetry={() => setEnvRetryKey(k => k + 1)}>
                 <Suspense fallback={null}>
-                    <Environment
+                    {envPreset === 'concert' ? <ConcertEnvironment intensity={envIntensity} /> : <Environment
                         key={`${safePreset}_${envRetryKey}`}
                         preset={safePreset}
                         environmentIntensity={envIntensity}
                         background={false}
-                    />
+                    />}
                 </Suspense>
             </EnvErrorBoundary>
 
             {/* 聚光燈已移至 StageLightRenderer 元件，由燈光系統統一管理 */}
 
             {/* 接觸陰影 - 柔和的地面陰影效果 */}
-            {contactShadow && (
+            {perfectRenderEnabled && contactShadow && (
                 <ContactShadows
                     position={[0, 0, 0]}
                     opacity={0.35}

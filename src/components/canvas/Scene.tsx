@@ -8,6 +8,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { setCanvasRef } from '@/components/client/VideoControls';
 import { isMobileDevice } from '@/lib/device';
+import { WebKitCanvasSync } from './WebKitCanvasSync';
 
 function LoadingFallback() {
     return (
@@ -128,6 +129,7 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
 
             <Preload all />
             <CanvasRefCapture />
+            <WebKitCanvasSync />
         </Canvas>
     );
 }

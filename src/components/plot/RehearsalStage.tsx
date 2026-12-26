@@ -5,6 +5,7 @@ import { Canvas } from '@react-three/fiber';
 import type { Group } from 'three';
 import { StageModels } from '@/components/canvas/StageModels';
 import { KitRenderer } from '@/components/canvas/KitRenderer';
+import { WebKitCanvasSync } from '@/components/canvas/WebKitCanvasSync';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { isMobileDevice } from '@/lib/device';
 import { PlotScene } from './PlotScene';
@@ -42,6 +43,7 @@ export function RehearsalStage() {
                 </mesh>
                 <StageModels models={models} plotting envMap={null} rendererFor={kitOnly} />
                 <PlotScene />
+                <WebKitCanvasSync />
             </Canvas>
         </ErrorBoundary>
     );

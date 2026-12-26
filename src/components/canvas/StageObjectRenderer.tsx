@@ -22,6 +22,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
     envMap?: THREE.CubeTexture | THREE.Texture | null;
 }>(({ object, onClick, envMap }, forwardedRef) => {
     const renderMode = useStore((state) => state.renderMode);
+    const darkStandby = useStore((state) => state.envPreset === 'concert');
     // Only emissive surfaces consume playback. Never decode GIFs or allocate video
     // textures for every truss, instrument and wall when the signal changes.
     const usesSignal = object.material_id === 'emissive' || object.material_id === 'emissiveMesh';
@@ -176,7 +177,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
                                 toneMapped: false,
                             });
                         }
-                    } else if (layoutDisabled) {
+                    } else if (layoutDisabled || darkStandby) {
                         // 排列中未加入此 LED → 真正黑屏(不發光),而非待機亮橘色
                         return new THREE.MeshBasicMaterial({
                             color: new THREE.Color('#000000'),
@@ -220,7 +221,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
                                 alphaMap: alphaMap,
                             });
                         }
-                    } else if (layoutDisabled) {
+                    } else if (layoutDisabled || darkStandby) {
                         // 排列中未加入 → 黑屏(不發光)
                         return new THREE.MeshBasicMaterial({
                             color: new THREE.Color('#000000'),
@@ -244,7 +245,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
                     ? createPerfectMaterial(object.material_id)
                     : createMaterial(object.material_id);
         }
-    }, [renderMode, object.material_id, object.type, textureMap, floorPlanTexture, perfectRenderEnabled, layoutDisabled]);
+    }, [renderMode, object.material_id, object.type, textureMap, floorPlanTexture, perfectRenderEnabled, layoutDisabled, darkStandby]);
 
     useEffect(() => () => material.dispose(), [material]);
 

@@ -267,6 +267,7 @@ export interface CameraView {
         target: [number, number, number];
         fov: number;              // 垂直 FOV(度);由 focalLength 換算而來(向下相容舊視角)
         focalLength?: number;     // 焦距 mm(35mm full-frame 等效);導播機位的通用語言
+        frameAspect?: number;     // 直式螢幕保留指定寬高比的水平取景
     };
     thumbnail_url?: string;
     order: number;
@@ -368,6 +369,9 @@ interface State {
 
     // Floor Plan Texture [NEW]
     floorPlanTextureUrl: string | null;
+    floorRegistration: import('@/lib/design/plan').Registration | null;
+    // Transient editor overlay. Blob URLs and visibility never enter the document.
+    floorReference: { url: string; plan: import('@/lib/design/plan').Registration; through?: boolean } | null;
 
     // Perfect Render Mode [NEW]
     perfectRenderEnabled: boolean;
@@ -731,6 +735,8 @@ export const useStore = create<State>()(
 
             // Floor Plan Texture default
             floorPlanTextureUrl: null,
+            floorRegistration: null,
+            floorReference: null,
 
             // Perfect Render defaults
             perfectRenderEnabled: false,
@@ -1476,6 +1482,7 @@ export const useStore = create<State>()(
                 gdriveFolders: state.gdriveFolders,
                 paperFigures: state.paperFigures, // [NEW]
                 floorPlanTextureUrl: state.floorPlanTextureUrl, // [NEW]
+                floorRegistration: state.floorRegistration,
                 stageLights: state.stageLights, // Stage lighting system
                 materialSlots: state.materialSlots, // Custom material slots
                 // 機關系統:定義持久化,rigValues(當前值)刻意不持久化
@@ -1517,12 +1524,12 @@ export const useStore = create<State>()(
 const PROJECT_SCOPED_KEYS = [
     'stageObjects', 'views', 'contentTextures', 'activeViewId', 'activeContentId', 'defaultContentId',
     'cues', 'r2Videos', 'videoFolders', 'gdriveVideos', 'ledLayouts', 'activeLedLayoutId',
-    'screenCropRatio', 'clientEditPasswordHash', 'liteModeKeepIds', 'gdriveFolders', 'floorPlanTextureUrl',
+    'screenCropRatio', 'clientEditPasswordHash', 'liteModeKeepIds', 'gdriveFolders', 'floorPlanTextureUrl', 'floorRegistration',
     'ambientIntensity', 'directionalIntensity', 'bloomIntensity', 'bloomThreshold',
     'perfectRenderEnabled', 'envPreset', 'envIntensity', 'contactShadow', 'toneMapping', 'spotLights',
     'mainLightAzimuth', 'mainLightElevation', 'perfectLightScale', 'liteModeDefault', 'ledSpillIntensity',
     'reflectionMirror', 'reflectionBlur', 'reflectionMetalness',
-    'nulls', 'rigs', 'rigValues', 'activeCueId', 'objectBounds', 'selectedNullId', 'selectedObjectId',
+    'nulls', 'rigs', 'rigValues', 'activeCueId', 'objectBounds', 'selectedNullId', 'selectedObjectId', 'floorReference',
     'stageLights', 'paperFigures', 'clientEditMode', 'liveRole', 'showCameraModels',
     'toolbarExpanded', 'bottomPanelExpanded', 'firstFrameRendered', 'isRecordingMode', 'capturePending',
     'cameraStreamActive', 'cameraInput', 'cameraStreamMode', 'cameraStreamDeviceId', 'cameraStreamError', 'videoCurrentTime', 'videoDuration', 'videoPlaying',

@@ -99,7 +99,7 @@ export default function LandingPage() {
   };
 
   return (
-    <main className="relative w-full h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-black overflow-hidden">
+    <main className="relative w-full h-dvh bg-gradient-to-br from-gray-900 via-gray-800 to-black overflow-y-auto overflow-x-hidden">
       {/* Background decorative elements */}
       <div className="absolute inset-0 overflow-hidden">
         <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-violet-600/20 rounded-full blur-3xl animate-pulse" />
@@ -115,9 +115,9 @@ export default function LandingPage() {
       </div>
 
       {/* Content */}
-      <div className="relative z-10 flex flex-col items-center justify-center h-full px-8">
+      <div className="relative z-10 flex flex-col items-center justify-center min-h-full px-4 sm:px-8 py-6">
         {/* Logo / Title */}
-        <div className="text-center mb-16">
+        <div className="text-center mb-8 md:mb-12">
           <h1 className="text-5xl md:text-7xl font-bold text-white mb-4 tracking-tight">
             Stage<span className="text-violet-400">PV</span>
           </h1>
@@ -167,12 +167,17 @@ export default function LandingPage() {
         ) : (
           /* 專案 Dashboard:所有專案直接列出,每卡直達自由測試/影像進度並可直接複製分享連結 */
           <div className="w-full max-w-5xl">
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex flex-wrap gap-3 items-center justify-between mb-6">
               <div className="flex items-center gap-4 text-sm text-gray-500">
                 <span>{projects.length} 個專案</span>
                 <Link href="/free-test" className="underline hover:text-gray-300">專案管理</Link>
                 <Link href="/video-progress" className="underline hover:text-gray-300">影像進度列表</Link>
               </div>
+              <div className="flex items-center gap-2">
+              <Link href="/v2/design" prefetch={false}
+                className="px-4 py-2 rounded-lg border border-teal-200/40 text-teal-100 text-sm hover:bg-teal-200/10">
+                AI 草稿
+              </Link>
               <button
                 onClick={handleCreate}
                 disabled={creating}
@@ -180,6 +185,7 @@ export default function LandingPage() {
               >
                 {creating ? '建立中...' : '+ 新專案'}
               </button>
+              </div>
             </div>
 
             {loadingProjects ? (

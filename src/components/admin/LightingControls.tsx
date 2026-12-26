@@ -1,7 +1,10 @@
 import { useStore } from '@/store/useStore';
-import { CONCERT_LIGHTS, WORK_LIGHTS } from '@/lib/stage-lighting';
+import { CONCERT_LIGHTS, DARK_HOUSE, WORK_LIGHTS } from '@/lib/stage-lighting';
 
 export function LightingControls() {
+    const concert = useStore(s => s.envPreset === 'concert');
+    const envIntensity = useStore(s => s.envIntensity);
+    const dark = concert ? DARK_HOUSE : CONCERT_LIGHTS;
     const ambientIntensity = useStore((state) => state.ambientIntensity);
     const directionalIntensity = useStore((state) => state.directionalIntensity);
     const mainLightAzimuth = useStore((state) => state.mainLightAzimuth);
@@ -23,7 +26,7 @@ export function LightingControls() {
 
             <div className="p-4 space-y-4">
                 <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => useStore.setState(CONCERT_LIGHTS)}
+                    <button type="button" onClick={() => useStore.setState(dark)}
                         className="min-h-11 text-sm rounded-lg bg-violet-950 hover:bg-violet-900 text-violet-100">
                         演出暗場
                     </button>
@@ -32,6 +35,11 @@ export function LightingControls() {
                         工作燈
                     </button>
                 </div>
+                {concert && <label className="block text-sm text-gray-300">
+                    暗場 HDRI <span className="float-right tabular-nums">{envIntensity.toFixed(2)}</span>
+                    <input type="range" min="0" max="3" step="0.01" className="w-full accent-violet-400"
+                        value={envIntensity} onChange={e => useStore.getState().setEnvIntensity(e.currentTarget.valueAsNumber)} />
+                </label>}
                 {/* Ambient Light Control */}
                 <div>
                     <div className="flex items-center justify-between mb-2">
@@ -199,7 +207,7 @@ export function LightingControls() {
                 {/* Reset Button */}
                 <button
                     onClick={() => {
-                        useStore.setState(CONCERT_LIGHTS);
+                        useStore.setState(dark);
                         setMainLightAzimuth(45);
                         setMainLightElevation(55);
                         setBloomIntensity(0);

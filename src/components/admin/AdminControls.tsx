@@ -524,7 +524,7 @@ export default function AdminControls({ projectName, mode = 'free-test', project
                     </div>
                 )}
 
-                {/* Floor Plan Uploader - Auto-shows when PLANE object exists */}
+                {/* Local registration and the legacy GLB floor-plan texture path */}
                 {!isVideoProgress && (
                     <FloorPlanUploader />
                 )}

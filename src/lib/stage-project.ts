@@ -11,7 +11,7 @@ const reviewFields = [
     'reflectionMirror', 'reflectionBlur', 'reflectionMetalness',
 ] as const satisfies readonly Field[];
 const editorFields = [
-    ...reviewFields, 'defaultContentId', 'screenCropRatio', 'clientEditPasswordHash', 'liteModeKeepIds',
+    ...reviewFields, 'floorRegistration', 'defaultContentId', 'screenCropRatio', 'clientEditPasswordHash', 'liteModeKeepIds',
     'mainLightAzimuth', 'mainLightElevation', 'perfectLightScale', 'liteModeDefault', 'ledSpillIntensity', 'nulls', 'rigs', 'stageLights',
 ] as const satisfies readonly Field[];
 

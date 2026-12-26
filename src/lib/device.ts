@@ -26,8 +26,11 @@ export function isMobileDevice(): boolean {
     return uaMobile || iPadOS;
 }
 
-// Some WebKit streams deliver Firestore's first snapshot only when the
-// response closes (~30s). iOS browsers also use WebKit with desktop iPad UAs.
-export function webKitPolling(ua: string): boolean {
+// Include iOS browsers that identify themselves with a desktop iPad UA.
+export function isAppleWebKit(ua: string): boolean {
     return /AppleWebKit\//i.test(ua) && !/Chrome\/|Chromium\/|Edg\/|OPR\/|Android/i.test(ua);
 }
+
+// Some WebKit streams deliver Firestore's first snapshot only when the
+// response closes (~30s).
+export const webKitPolling = isAppleWebKit;

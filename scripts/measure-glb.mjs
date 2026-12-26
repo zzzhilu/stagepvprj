@@ -17,7 +17,9 @@
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { createRequire } from 'node:module';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { MeshoptDecoder } from 'meshoptimizer';
+import footprints from './plan-bounds.cjs';
 
 const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
@@ -25,16 +27,21 @@ const file = args.find(a => !a.startsWith('--'));
 const jsonIdx = args.indexOf('--json');
 const jsonOut = jsonIdx >= 0 ? args[jsonIdx + 1] : null;
 const flipZ = args.includes('--flip-z');
+const includePlans = args.includes('--footprints');
 if (!file) {
     console.error('用法: node scripts/measure-glb.mjs <file.glb> [--json out.json] [--flip-z]');
     process.exit(1);
 }
 
 const draco3d = require('draco3dgltf');
+await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
     'draco3d.decoder': await draco3d.createDecoderModule(),
+    'meshopt.decoder': MeshoptDecoder,
 });
-const doc = await io.read(file);
+// Use only the supplied binary for the AI measurement path. An external URI
+// inside an uploaded GLB must not start a network fetch or read another file.
+const doc = includePlans ? await io.readBinary(readFileSync(file)) : await io.read(file);
 
 // 4x4 column-major 矩陣運算(避免依賴 three)
 const mul = (a, b) => {
@@ -60,6 +67,7 @@ function visit(node, parent) {
     if (mesh) {
         const bb = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
         let tris = 0;
+        const outline = [];
         for (const prim of mesh.listPrimitives()) {
             const pos = prim.getAttribute('POSITION');
             if (!pos) continue;
@@ -67,12 +75,14 @@ function visit(node, parent) {
             for (let i = 0; i < pos.getCount(); i++) {
                 const p = apply(world, ...pos.getElement(i, []));
                 pts.push(p);
+                if (includePlans) outline.push(p);
                 for (let k = 0; k < 3; k++) {
                     bb.min[k] = Math.min(bb.min[k], p[k]);
                     bb.max[k] = Math.max(bb.max[k], p[k]);
                 }
             }
             const idx = prim.getIndices();
+            if (prim.getMode() !== 4) continue;
             const count = idx ? idx.getCount() : pts.length;
             const at = i => (idx ? idx.getScalar(i) : i);
             for (let i = 0; i + 2 < count; i += 3) {
@@ -93,6 +103,7 @@ function visit(node, parent) {
             all.max[k] = Math.max(all.max[k], bb.max[k]);
         }
         meshes.push({
+            ...(includePlans ? { index: meshes.length, plan: footprints.planBounds(outline) } : {}),
             name: node.getName() || mesh.getName() || '(未命名)',
             min: bb.min, max: bb.max,
             size: bb.max.map((v, k) => v - bb.min[k]),
@@ -123,6 +134,8 @@ for (const [y, a] of levelList) {
 }
 
 if (jsonOut) {
-    writeFileSync(jsonOut, JSON.stringify({ file, flipZ, bounds: all, meshes, levels: levelList }, null, 2));
+    const meta = includePlans ? {format:'StagePV.measure.1'} : {file};
+    writeFileSync(jsonOut, JSON.stringify({ ...meta, flipZ, bounds: all, meshes, levels: levelList }, null, 2),
+        includePlans ? {flag:'wx'} : undefined);
     console.log(`\n已輸出 ${jsonOut}`);
 }
