@@ -461,6 +461,13 @@ def quick_preview(driver):
             break
     trace('Quick preview',state)
     if not state or not visible_plot(state) or state['error']:
+        if state and state['backend']=='WebGL 2':
+            from apple_quick import STATS
+            trace('Quick native buffer',driver.js(STATS))
+            driver.js("""[...document.querySelectorAll('button')].find(el=>el.textContent==='暫停')?.click()""")
+            time.sleep(2)
+            snapshot(driver,state,False)
+            trace('Quick paused',state)
         raise RuntimeError('Could not verify the fast venue preview')
     driver.js("""[...document.querySelectorAll('button')].find(el=>el.textContent==='熄屏').click()""")
     time.sleep(1.7)
@@ -495,7 +502,7 @@ def sample(driver, path):
             if not visible_plot(state):
                 raise RuntimeError('Could not verify a rendered plot in the screenshot')
             return
-        if state.get('webgl') and (state.get('peak',0)>40 or elapsed>5):
+        if state.get('webgl') and ((state.get('peak') or 0)>40 or elapsed>5):
             time.sleep(2)
             state=scene_pixels(driver)
             if not visible_led(state) and time.monotonic()-first<28:
@@ -562,6 +569,7 @@ if __name__=='__main__':
     parser.add_argument('platform',choices=['mac','iPhone','iPad'])
     parser.add_argument('--draft',action='store_true')
     parser.add_argument('--extended',action='store_true',help='Include fast venue preview and device check')
+    parser.add_argument('--movie',action='store_true',help='Run only the isolated movie and venue tests')
     opts=parser.parse_args()
     if opts.draft:
         # A release may still be building when this one-off check is launched.
@@ -592,6 +600,21 @@ if __name__=='__main__':
             simulator_visual(device_id,opts.draft)
             raise
     try:
+        if opts.movie:
+            from apple_movie import check_movie
+            from apple_quick import diagnose
+            failures=0
+            for fn in (check_movie, quick_preview, diagnose):
+                try:
+                    if fn==quick_preview:
+                        driver.call('/frame',{'id':None})
+                        fn(driver)
+                    else:
+                        fn(driver,HOST,trace)
+                except Exception as exc:
+                    trace('Failed example',[fn.__name__,str(exc)[:300]])
+                    failures+=1
+            sys.exit(1 if failures else 0)
         if opts.platform=='mac':
             try:
                 driver.call('/url',{'url':'about:blank'})

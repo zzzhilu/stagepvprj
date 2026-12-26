@@ -1,0 +1,130 @@
+"""Native browser check for split LED video playback with a Cue-controlled lift."""
+import base64
+import json
+import time
+from stage_movie import movie_bytes, movie_scene
+
+READ = """
+const t=document.querySelector('input[aria-label="影片進度"]');
+const r=document.querySelector('input[aria-label="升降測試"]');
+const play=document.querySelector('button[aria-label="播放影片"]');
+const state={duration:t?Number(t.max):null,time:t?Number(t.value):null,
+    lift:r?Number(r.value):null,paused:!!play,overflow:document.documentElement.scrollWidth>innerWidth+1,
+    canvas:!!document.querySelector('canvas[data-engine]')};
+"""
+COLORS = """
+const c=document.querySelector('canvas[data-engine]');
+const g=c?.getContext('webgl2');
+if (!g||g.isContextLost())return state;
+const w=g.drawingBufferWidth,h=g.drawingBufferHeight;
+let red=0,green=0,blue=0;
+const row=new Uint8Array(w*4);
+for(let j=0;j<9;j++){
+    g.readPixels(0,Math.floor(h*(.34+.04*j)),w,1,g.RGBA,g.UNSIGNED_BYTE,row);
+    for(let i=0;i<48;i++){
+        const k=4*Math.floor(w*(i+.5)/48);
+        const r=row[k],v=row[k+1],b=row[k+2];
+        if(i<23&&r>150&&r-v>90&&r-b>90)red++;
+        if(i<23&&v>150&&v-r>90&&v-b>90)green++;
+        if(i>24&&b>150&&b-r>90&&b-v>90)blue++;
+    }
+}
+state.colors=[red,green,blue];state.error=g.getError();
+return state;
+"""
+
+def check_movie(driver, host, trace):
+    # Only in a fresh automation profile. Never load an existing project, log
+    # in, contact a storage provider or replace an existing user's work.
+    movie=base64.b64encode(movie_bytes()).decode()
+    trace('Movie encoded',len(movie))
+    driver.call('/url',{'url':host+'/safari-check.html'})
+    created=driver.js("""
+        if(localStorage.getItem('stage-preview-storage')!==null)return false;
+        const scene="""+json.dumps(movie_scene())+""";
+        const bytes=Uint8Array.from(atob('"""+movie+"""'),c=>c.charCodeAt(0));
+        scene.contentTextures[0].file_path=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));
+        localStorage.setItem('stage-preview-storage',JSON.stringify({version:0,state:scene}));
+        const f=document.createElement('iframe');
+        f.style.cssText='position:fixed;inset:0;z-index:10000;width:100vw;height:100dvh;border:0;pointer-events:auto';
+        f.src='/simulation';
+        document.body.appendChild(f);
+        return true;
+    """)
+    if not created:
+        raise RuntimeError('Refusing to replace local preview data')
+    time.sleep(2)
+    driver.call('/frame',{'id':0})
+
+    def read(colors=False):
+        return driver.js(READ+(COLORS if colors else 'return state;'))
+
+    def press(text):
+        ref=driver.call('/element',{'using':'css selector','value':'button[aria-label="'+text+'"]'})
+        driver.call('/element/'+ref['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
+
+    def seek(value):
+        if not driver.js(READ+"""
+            if(!t || t.disabled) return false;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(t,"""+str(value)+""");
+            for(const name of ['input','change'])t.dispatchEvent(new Event(name,{bubbles:true}));
+            return true;
+        """):
+            raise RuntimeError('No active movie timeline')
+        time.sleep(.7)
+
+    def sample(label, expected, lift, color):
+        for _ in range(10):
+            state=read(True)
+            red,green,blue=state.get('colors',[0,0,0])
+            if (state.get('error')==0 and blue>3 and (green if color=='green' else red)>3
+                    and state['paused'] and state['lift']==lift and state['time']==expected):
+                break
+            time.sleep(.45)
+        else:
+            errors.append(label)
+        trace('Movie '+label,state)
+
+    errors=[]
+    for _ in range(55):
+        time.sleep(1)
+        state=read()
+        if state['canvas'] and state['duration'] and 9.88<state['duration']<10.12:
+            break
+    trace('Movie ready',state)
+    if not state['canvas'] or not state['duration']:
+        raise RuntimeError('Movie metadata or scene not ready')
+    driver.js("""document.querySelector('[title="展開機關面板"]')?.click()""")
+    time.sleep(1.1)
+    sample('first',0,0,'red')
+    seek(5)
+    if read()['lift']!=1:
+        errors.append('halfway')
+    trace('Movie halfway',read())
+    seek(7)
+    sample('forward',7,2,'green')
+    seek(1)
+    sample('backward',1,0,'red')
+    seek(3.6)
+    press('播放影片')
+    for _ in range(28):
+        time.sleep(.32)
+        playing=read()
+        if (playing['time'] or 0)>4.5:
+            break
+    trace('Movie playing',playing)
+    if playing['paused'] or not playing['lift'] or playing['time']<=4:
+        errors.append('run')
+    else:
+        press('暫停影片')
+        time.sleep(.65)
+        frozen=read()
+        trace('Movie paused',frozen)
+        time.sleep(.8)
+        if not frozen['paused'] or read()!=frozen:
+            errors.append('pause')
+    seek(0)
+    sample('rewind',0,0,'red')
+    if errors:
+        raise RuntimeError('Movie failed checks '+', '.join(errors))
+    trace('Movie pass',True)
