@@ -68,6 +68,12 @@ script.textContent=`{
     const result={chunks:0,bytes:0,events:[]};
     function mark(){root.dataset.capture=JSON.stringify(result)}
     function event(name){if(result.events.length<16)result.events.push(name);mark()}
+    const size=()=>event((root.dataset.stageTake||'ready')+' '+c.width+'x'+c.height);
+    result.aa=c.getContext('webgl2')?.getContextAttributes()?.antialias;
+    const observer=new MutationObserver(size);
+    observer.observe(c,{attributes:true,attributeFilter:['width','height']});
+    observer.observe(root,{attributes:true,attributeFilter:['data-stage-take']});
+    size();
     c.addEventListener('webglcontextlost',()=>event('context-lost'));
     document.querySelector('video')?.addEventListener('error',()=>event('source-error'));
     const start=MediaRecorder.prototype.start;
@@ -145,8 +151,12 @@ def film(driver, trace, tone=False):
         playback_issue=exc
         trace('Failed example',['transport',str(exc)])
     driver.js(OBSERVE)
+    responsive=True
     try:
         check_recording(driver,HOST,trace,tone=tone)
+    except TimeoutError:
+        responsive=False
+        raise
     except Exception:
         try:
             check_local_file(driver,trace,tone)
@@ -156,7 +166,8 @@ def film(driver, trace, tone=False):
     else:
         check_local_file(driver,trace,tone)
     finally:
-        trace('Movie probe',driver.js(READ))
+        if responsive:
+            trace('Movie probe',driver.js(READ))
     if playback_issue:
         raise playback_issue
 
@@ -169,7 +180,7 @@ if __name__=='__main__':
     safari=runpy.run_path(str(Path(__file__).with_name('check-apple-safari.py')))
     trace=safari['trace']
     failures=0
-    for check in (controls,film,with_audio):
+    for check in (with_audio,film,controls):
         driver=safari['WebDriver']('mac',None)
         try:
             check(driver,trace)

@@ -10,6 +10,14 @@ export function syncWebKitFrame(canvas: HTMLCanvasElement, render: () => void) {
         if (document.hidden) return;
         timer = window.setTimeout(() => {
             if (document.hidden || !canvas.isConnected || !canvas.width || !canvas.height) return;
+            // Recording continuously draws the stage. Avoid an extra read
+            // back through the 2D compositor at the same time as WebKit is
+            // allocating its canvas-capture buffers. The normal resize on
+            // exit still refreshes a paused frame.
+            if (document.documentElement.dataset.stageTake) {
+                render();
+                return;
+            }
             try {
                 tile.getContext('2d')?.drawImage(canvas, 0, 0, 1, 1);
             } catch {

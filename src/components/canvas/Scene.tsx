@@ -23,14 +23,17 @@ function LoadingFallback() {
 // 此元件專責:rigValues 變化時 invalidate,確保 demand frameloop 下拖機關滑桿畫面即時更新。
 // 精簡模式 60fps 鎖幀:frameloop 維持 demand,由此驅動器以固定 60Hz invalidate——
 // 穩定 60fps 且高刷新率螢幕(144Hz)不會超跑浪費。
-function LiteModeDriver({ active }: { active: boolean }) {
+function FrameDriver({ active, webkitTake }: { active: boolean; webkitTake: boolean }) {
     const invalidate = useThree((state) => state.invalidate);
     const liteMode = useStore((state) => state.liteMode);
     useEffect(() => {
-        if (!liteMode || !active) return;
-        const id = setInterval(() => invalidate(), 1000 / 60);
+        if (!active || (!liteMode && !webkitTake)) return;
+        // The recorder asks for 30 fps. Video callbacks and controls can
+        // also request frames. Avoid a parallel full-refresh-rate render
+        // loop when WebKit is copying and encoding the same surface.
+        const id = setInterval(() => invalidate(), 1000 / (webkitTake ? 30 : 60));
         return () => clearInterval(id);
-    }, [liteMode, active, invalidate]);
+    }, [liteMode, webkitTake, active, invalidate]);
     return null;
 }
 
@@ -97,7 +100,9 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
         !('requestVideoFrameCallback' in HTMLVideoElement.prototype);
     const live = animatedScreen || (manualVideo && ((isVideoActive && videoPlaying) || cameraStreamActive)) ||
         isRecordingMode || gizmoEnabled || paperFigureMode || walkMode;
-    const frameloop = !liteMode && live ? 'always' : 'demand';
+    const [webKit] = useState(() => typeof navigator !== 'undefined' && isAppleWebKit(navigator.userAgent));
+    const webkitTake = webKit && isRecordingMode;
+    const frameloop = !liteMode && !webkitTake && live ? 'always' : 'demand';
 
     // 行動裝置畫質降載開關:只在「手機/平板」生效,桌機維持完整畫質。
     // 裝置類型一個 session 內不變,故只在掛載時判定一次(Scene 為 ssr:false,僅 client 執行)。
@@ -105,8 +110,7 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
     // The preserved MSAA buffer can lose its WebGL context on WebKit
     // when switching to a recording resolution. The effect passes already
     // render without MSAA and apply SMAA to the composed image.
-    const [nativeAA] = useState(() => !isMobile &&
-        !(typeof navigator !== 'undefined' && isAppleWebKit(navigator.userAgent)));
+    const nativeAA = !isMobile && !webKit;
     const recovery = useCanvasRecovery();
 
     return (<>
@@ -134,7 +138,7 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
             <Suspense fallback={<LoadingFallback />}>
                 <LedFieldProvider><SceneGraph mobile={isMobile} plot={plot} /></LedFieldProvider>
                 <RigInvalidator />
-                <LiteModeDriver active={live} />
+                <FrameDriver active={live} webkitTake={webkitTake} />
             </Suspense>
 
             <Preload all />

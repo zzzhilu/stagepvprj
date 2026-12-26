@@ -17,6 +17,7 @@ for (const target of ['../src/lib/firebase.ts','../src/components/canvas/VideoMa
 const {driveStreamUrl, restoreDriveSource, resolveGDriveUrl} = require('../src/lib/gdrive-direct.ts');
 const {GET, OPTIONS} = require('../src/app/api/drive/stream/[fileId]/route.ts');
 const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/recording-shot.ts');
+const {syncWebKitFrame} = require('../src/lib/webkit-frame.ts');
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
 const {livePosition} = require('../src/lib/stage-video.ts');
@@ -230,10 +231,49 @@ test('Safari can choose its MP4 profile without changing Chrome on Mac or the We
     } finally { global.MediaRecorder = original; global.HTMLCanvasElement = canvas; }
 });
 
+test('WebKit avoids a competing 2D copy while recording but repaints a paused frame on exit', async () => {
+    const saved = new Map(['document','MutationObserver','addEventListener','removeEventListener']
+        .map(k => [k, Object.getOwnPropertyDescriptor(global,k)]));
+    let resize, copies=0, renders=0, disposed=false;
+    const dataset={stageTake:'preparing'};
+    const handlers={addEventListener(){}, removeEventListener(){}};
+    let cleanup;
+    try {
+        Object.assign(global,handlers);
+        global.document={...handlers,hidden:false,documentElement:{dataset},
+            createElement:()=>({getContext:()=>({drawImage(){copies++;}})})};
+        global.MutationObserver=class {
+            constructor(cb){resize=cb;}
+            observe(){}
+            disconnect(){disposed=true;}
+        };
+        const frame={...handlers,isConnected:true,width:1280,height:720};
+        cleanup=syncWebKitFrame(frame,()=>renders++);
+        const settle=()=>new Promise(resolve=>setTimeout(resolve,115));
+        await settle();
+        assert.deepEqual([copies,renders],[0,1]);
+        dataset.stageTake='recording';
+        resize();
+        await settle();
+        assert.deepEqual([copies,renders],[0,2]);
+        delete dataset.stageTake;
+        resize();resize();
+        await settle();
+        assert.deepEqual([copies,renders],[1,3]);
+    } finally {
+        cleanup?.();
+        for(const [key,desc] of saved) {
+            if (desc) Object.defineProperty(global,key,desc);
+            else delete global[key];
+        }
+    }
+    assert.equal(disposed,true);
+});
+
 test('download uses the actual MIME type and rejects empty recordings', async () => {
     const sink = await recordingSink('shot.mp4',{ext:'mp4',mime:'video/mp4'},false);
     const fail = ()=>assert.fail();
-    await assert.rejects(sink.commit('video/mp4'));
+    await assert.rejects(sink.commit('video/mp4'),/沒有輸出錄影資料/);
     for (const text of ['a','b','c']) sink.push(new Blob([text]),fail);
     const file = await sink.commit('video/webm');
     assert.equal(file.name,'shot.webm');

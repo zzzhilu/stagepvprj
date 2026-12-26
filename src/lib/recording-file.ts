@@ -70,7 +70,8 @@ export async function recordingSink(name: string, format: RecordingFormat, direc
         },
         async commit(mime: string) {
             await pending;
-            if (!size || failure) throw new Error('未能寫入錄影，請檢查磁碟空間再試一次。');
+            if (failure) throw new Error('未能寫入錄影，請檢查磁碟空間再試一次。');
+            if (!size) throw new Error('瀏覽器沒有輸出錄影資料。請改用 720p 或其他桌面瀏覽器再試。');
             const ext = mime.split(';')[0] === 'video/mp4' ? 'mp4' : 'webm';
             if (writer) {
                 if (ext !== format.ext) throw new Error('瀏覽器切換了封裝格式，請改用自動下載。');
