@@ -112,7 +112,7 @@ export default function VideoProgressEditorPage() {
     const currentProjectName = project.name;
 
     return (
-        <main className="relative w-full h-full">
+        <main className="stage-review relative w-full h-full">
             {project.warning}
             {/* Client Toolbar - Left side tools (models, perfect render, etc.) */}
             <ClientToolbar projectId={projectId} />

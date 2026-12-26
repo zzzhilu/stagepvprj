@@ -40,7 +40,7 @@ export const BoxPrimitiveRenderer = forwardRef<THREE.Group, {
                     : createMaterial(object.material_id);
         }
     }, [renderMode, object.material_id, perfectRenderEnabled]);
-    useLedReceiver(!!object.receiveLed && renderMode === 'beauty', material);
+    useLedReceiver(!!object.receiveLed && renderMode === 'beauty', material, object.ledResponse);
     useEffect(() => () => material.dispose(), [material]);
 
     // Apply envMap for reflections

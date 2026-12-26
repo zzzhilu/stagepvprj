@@ -2,7 +2,8 @@
 import type { Timestamp, WithFieldValue } from 'firebase/firestore';
 import { db } from './firebase';
 import { DEFAULT_SPILL } from './stage-lighting';
-import { collection, addDoc, doc, getDoc, updateDoc, deleteDoc, query, orderBy, getDocs, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc, updateDoc, deleteDoc, query, orderBy, getDocs, serverTimestamp, runTransaction } from 'firebase/firestore';
+import { clientPatch, clientResult, EditConflict, type ClientLists } from './client-edits';
 import type { StageObject, CameraView, ContentTexture, R2Video, SpotLightConfig, StageLight, NullNode, RigControl, StageCue, VideoFolder, GDriveVideo, LedLayout } from '@/store/useStore';
 
 export interface ProjectState {
@@ -68,6 +69,19 @@ function stripUndefined<T>(obj: T): T {
 }
 
 export const ProjectService = {
+    async saveClientEdits(id: string, base: ClientLists, local: ClientLists, editKey: string) {
+        const ref = doc(db, 'projects', id);
+        return runTransaction(db, async tx => {
+            const snap = await tx.get(ref);
+            const project = snap.data() as ProjectState | undefined;
+            if (!project || !editKey || project.clientEditPasswordHash !== editKey) throw new EditConflict();
+            const patch = clientPatch(base, local, project);
+            if (patch.cues || patch.views) {
+                tx.update(ref, { ...stripUndefined(patch), updatedAt: serverTimestamp() });
+            }
+            return clientResult(local, { cues: patch.cues ?? project.cues, views: patch.views ?? project.views });
+        });
+    },
     /**
      * Create a new project with a given name
      * @returns The ID of the created project

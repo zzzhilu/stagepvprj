@@ -9,6 +9,7 @@ import { deckTop } from '@/lib/stage-kit';
 import { animatedByTimeline } from '@/lib/stage-timeline';
 import { isRecalledPose } from '@/lib/stage-cue';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { renderModel } from '@/lib/render-model';
 import type { pickRenderer } from './pick-renderer';
 import { KitContacts } from './KitContacts';
 
@@ -46,6 +47,7 @@ function measureModel(root: T.Group, world: T.Matrix4) {
 function Model({ item, index, ...context }: ModelProps & { item: Placement; index: number }) {
     const { registry, envMap, setTarget, gizmoEnabled, admin, mounted, hidden, plotting } = context;
     const { object } = item;
+    const delivered = useMemo(() => renderModel(object), [object]);
     const children = index === 0 && mounted.get(object.id);
     const group = useRef<T.Group>(null);
     const rigs = useStore(s => s.rigs);
@@ -109,8 +111,12 @@ function Model({ item, index, ...context }: ModelProps & { item: Placement; inde
             event.stopPropagation();
             useStore.getState().setSelectedObject(object.id);
         }}>
-            {!hidden.has(object.id) && <ErrorBoundary fallback={<mesh><boxGeometry /><meshStandardMaterial color="red" wireframe /></mesh>}>
-                {createElement(context.rendererFor(object.model_path), { object, envMap })}
+            {!hidden.has(object.id) && <ErrorBoundary key={object.model_path} fallback={<mesh><boxGeometry /><meshStandardMaterial color="red" wireframe /></mesh>}>
+                {delivered === object ? createElement(context.rendererFor(object.model_path), { object, envMap }) :
+                    <ErrorBoundary key={delivered.model_path}
+                        fallback={createElement(context.rendererFor(object.model_path), { object, envMap })}>
+                        {createElement(context.rendererFor(delivered.model_path), { object: delivered, envMap })}
+                    </ErrorBoundary>}
             </ErrorBoundary>}
             {children && <group userData={{ isDeckMount: true }}
                 position={[0, deckTop(object,base.scale) / (base.scale[1] || 1), 0]}

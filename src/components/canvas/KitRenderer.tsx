@@ -26,7 +26,7 @@ export function KitRenderer({ object, envMap }: { object: StageObject; envMap?: 
     }, [mode, object.material_id]);
     useEffect(() => retainGeometry(geometry), [geometry]);
     useEffect(() => () => material.dispose(), [material]);
-    useLedReceiver(mode === 'beauty' && !!object.receiveLed, material);
+    useLedReceiver(mode === 'beauty' && !!object.receiveLed, material, object.ledResponse);
     useEffect(() => {
         if (!(material instanceof T.MeshStandardMaterial) || mode !== 'beauty') return;
         const def = MATERIAL_LIBRARY[object.material_id];

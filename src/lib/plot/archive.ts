@@ -60,6 +60,10 @@ export function readArchive(input: string): PlotArchive {
         item.instances = [p];
         item.name = title(o.name, MODELS[k]);
         item.receiveLed = o.receiveLed !== false;
+        if (o.ledResponse !== undefined) {
+            if (!Number.isFinite(o.ledResponse) || o.ledResponse < 0 || o.ledResponse > 1) return fail();
+            item.ledResponse = o.ledResponse;
+        }
         if (o.parentId != null) {
             if (!validId(o.parentId)) return fail();
             item.parentId = o.parentId;
@@ -108,6 +112,7 @@ export function exportArchive(s: Scene) {
         saved.name = o.name;
         saved.instances = [inst];
         saved.receiveLed = !!o.receiveLed;
+        if (o.ledResponse !== undefined) saved.ledResponse = o.ledResponse;
         if (internal(o)) {
             saved.parentId = ids.get(o.parentId!);
             saved.deckMount = !!o.deckMount;

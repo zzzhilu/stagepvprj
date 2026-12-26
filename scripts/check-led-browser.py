@@ -47,7 +47,7 @@ with sync_playwright() as p:
         field.sources.add({map:src,group,bounds});
         const mat=new T.MeshPhysicalMaterial();
         setPlanarReflection(mat,true);
-        const release=field.bind(mat);
+        let release=field.bind(mat);
         const scene=new T.Scene();
         scene.add(new T.Mesh(new T.PlaneGeometry(8,4),mat));
         const cam=new T.OrthographicCamera(-4,4,2,-2,.1,10);
@@ -68,6 +68,15 @@ with sync_playwright() as p:
         const render=gl.render.bind(gl);
         gl.render=(what,camera)=>{ if(what!==scene) passes++; return render(what,camera); };
         const on=sample(1),off=sample(0);
+        const lowPower=sample(.08);
+        release();
+        release=field.bind(mat,.25);
+        const lowResponse=sample(.32);
+        if(JSON.stringify(lowPower)!==JSON.stringify(lowResponse)) throw Error('receiver gain mismatch');
+        if(!lowResponse[0][0] || lowResponse[0][0]>=on[0][0]) throw Error('gain has no effect');
+        release();
+        release=field.bind(mat);
+        if(JSON.stringify(on)!==JSON.stringify(sample(1))) throw Error('gain reset failed');
         // The ninth pixel should match the former per-fragment bilinear
         // quarter/three-quarter average, to within target quantisation.
         const row = new Uint8Array(9*4);
@@ -101,12 +110,19 @@ with sync_playwright() as p:
         };
         for (let i=0;i<4;i++) panel(0,0,0);
         const fifth = panel(0,0,255);
-        panel(255,0,0);
+        const last = panel(255,0,0);
         const fifthOnly=sample(1);
         if(passes!==8) throw Error('expected five new rows, got '+(passes-3));
         fifth.visible=false;
         const replacement=sample(1);
         if(passes!==9) throw Error('only the replaced row should change');
+        fifth.visible=true;
+        last.scale.set(3,3,1);
+        const big=sample(1);
+        if(big.some(p=>p[0]<=p[2])) throw Error('last large wall lost behind early strips');
+        last.visible=false;
+        const small=sample(1);
+        if(small.some(p=>p[2]<=p[0])) throw Error('hidden wall still contributing');
         release();
         return {on,off,crop,hidden,newFrame,passes,fifthOnly,replacement,disabled:sample(1)};
     }""")

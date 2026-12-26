@@ -102,6 +102,44 @@ export class LedField {
     private center = new T.Vector3();
     private vertical = new T.Vector3();
     private size = new T.Vector3();
+    private ranked: Source[] = [];
+    private areas = new Float64Array(LIMIT);
+    private available({ map, group, bounds }: Source) {
+        if (!map.image || (map.image as HTMLVideoElement).readyState < 2 || bounds.isEmpty()) return false;
+        for (let p: T.Object3D | null = group; p; p = p.parent) if (!p.visible) return false;
+        return true;
+    }
+
+    // A set with many moving strips can register the main wall last. Keep the
+    // largest visible emitters within the same five atlas rows. Equal areas
+    // retain insertion order. No per-frame sorting or geometry allocation.
+    private emitters() {
+        const selected = this.ranked;
+        selected.length = 0;
+        if (this.sources.size <= LIMIT) return this.sources;
+        for (const source of this.sources) {
+            if (!this.available(source)) continue;
+            const {group, bounds} = source;
+            group.updateWorldMatrix(true, false);
+            bounds.getSize(this.size);
+            const world = group.matrixWorld;
+            const width = Math.max(
+                this.size.x * this.vertical.setFromMatrixColumn(world, 0).length(),
+                this.size.z * this.vertical.setFromMatrixColumn(world, 2).length(),
+            );
+            const area = width * this.size.y * this.vertical.setFromMatrixColumn(world, 1).length();
+            let slot = selected.length;
+            while (slot && area > this.areas[slot - 1] + 0.0001) slot--;
+            if (slot === LIMIT) continue;
+            for (let j = Math.min(LIMIT - 1, selected.length); j > slot; j--) {
+                selected[j] = selected[j - 1];
+                this.areas[j] = this.areas[j - 1];
+            }
+            selected[slot] = source;
+            this.areas[slot] = area;
+        }
+        return selected;
+    }
 
     update(gl: T.WebGLRenderer, power: number) {
         this.uniforms.ledCount.value = 0;
@@ -120,17 +158,13 @@ export class LedField {
         let changed = false;
         let i = 0;
         try {
-            for (const { map, group, bounds } of this.sources) {
-                let visible = true;
-                for (let node: T.Object3D | null = group; node; node = node.parent) {
-                    if (!node.visible) {
-                        visible = false;
-                        break;
-                    }
+            const emitters = this.emitters();
+            for (const source of emitters) {
+                const { map, group, bounds } = source;
+                if (emitters === this.sources) {
+                    if (!this.available(source)) continue;
+                    group.updateWorldMatrix(true, false);
                 }
-                if (!map.image || (map.image as HTMLVideoElement).readyState < 2 || !visible || bounds.isEmpty())
-                    continue;
-                group.updateWorldMatrix(true, false);
                 const world = group.matrixWorld;
                 bounds.getCenter(this.center).applyMatrix4(world);
                 bounds.getSize(this.size);
@@ -170,6 +204,7 @@ export class LedField {
             }
             this.uniforms.ledCount.value = i;
         } finally {
+            this.ranked.length = 0;
             this.quad.material.uniforms.sourceMap.value = null;
             if (changed) {
                 gl.setRenderTarget(previous, face, mip);
@@ -178,7 +213,7 @@ export class LedField {
         }
     }
 
-    bind(mat: T.Material) {
+    bind(mat: T.Material, response = 1) {
         const enabled = { value: 1 };
         this.receivers.add(mat);
         const added = addShaderPatch(mat, 'led-field-v3', (shader) => {
@@ -227,7 +262,7 @@ export class LedField {
                     #ifdef VENUE_FINISHED
                         spill *= venueSurface.a * 1.8;
                     #endif
-                    outgoingLight += spill * ledPower * (diffuseColor.rgb + vec3(.045)) * 2.;
+                    outgoingLight += spill * ledPower * ledReceive * (diffuseColor.rgb + vec3(.045)) * 2.;
                 }
                 #include <opaque_fragment>`,
                 );
@@ -237,7 +272,7 @@ export class LedField {
             mat.needsUpdate = true;
         }
         const toggle = this.switches.get(mat)!;
-        toggle.value = 1;
+        toggle.value = Number.isFinite(response) ? T.MathUtils.clamp(response, 0, 1) : 1;
         return () => {
             toggle.value = 0;
             this.receivers.delete(mat);

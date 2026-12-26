@@ -38,6 +38,9 @@ export interface StageCue {
 export interface StageObject {
     id: string; // unique ID for internal tracking
     model_path: string;
+    // An optional lossless delivery copy. Source remains authoritative for
+    // grouping, editing, older viewers and recovery if a copy is unavailable.
+    renderModel?: { source: string; file: string; meshNames: string[] };
     material_id: MaterialId;
     instances: Instance[];
     type: ModelType; // Model category type
@@ -55,6 +58,7 @@ export interface StageObject {
     venueStage?: boolean;
     venueFloor?: boolean;
     receiveLed?: boolean; // 選用 GPU 分區溢光，舊專案預設關閉
+    ledResponse?: number; // 此物件接收全場分區溢光的比例，未設定為 1。不改變反射或主燈。
     planarReflector?: boolean; // 舞台板反射:此物件材質上高度 = reflectorConfig.y 的朝上表面反射 LED(lib/planar-reflection.ts)
     reflectorConfig?: { w: number; d: number; x: number; y: number; z: number }; // 只用 y(反射面高度,公尺);w/d/x/z 為舊版反射板欄位,保留相容
     parentId?: string | null; // 掛載的 Null 節點或父物件 ID;一旦有 parent,instances 的 pos/rot 即為相對 parent 的本地座標

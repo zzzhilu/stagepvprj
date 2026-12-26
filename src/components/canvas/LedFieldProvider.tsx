@@ -47,18 +47,18 @@ export function useLedSource(
     }, [map, field, ref, geometries, transforms, invalidate]);
 }
 
-export function useLedReceiver(on: boolean, material: T.Material | T.Material[] | null) {
+export function useLedReceiver(on: boolean, material: T.Material | T.Material[] | null, response = 1) {
     const field = useContext(Field);
     const invalidate = useThree((s) => s.invalidate);
     useEffect(() => {
-        if (!field || !on || !material) return;
+        if (!field || !on || !material || response <= 0) return;
         const release = (Array.isArray(material) ? material : [material])
             .filter((m) => (m as T.MeshStandardMaterial).isMeshStandardMaterial)
-            .map((m) => field.bind(m));
+            .map((m) => field.bind(m, response));
         invalidate();
         return () => {
             release.forEach((fn) => fn());
             invalidate();
         };
-    }, [field, on, material, invalidate]);
+    }, [field, on, material, response, invalidate]);
 }

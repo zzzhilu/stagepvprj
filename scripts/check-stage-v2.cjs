@@ -187,7 +187,14 @@ assert.ok(shader.fragmentShader.includes('houseLevel'));
 assert.equal(shader.fragmentShader.split('#include <opaque_fragment>').length, 2);
 off();
 assert.equal(shader.uniforms.ledReceive.value, 0);
-field.bind(mat)();
+const keyBefore = mat.customProgramCacheKey();
+for (const [response, expected] of [[0.18, 0.18], [0, 0], [1.5, 1], [-1, 0], [NaN, 1], [undefined, 1]]) {
+    const release = field.bind(mat, response);
+    assert.equal(shader.uniforms.ledReceive.value, expected);
+    assert.equal(mat.customProgramCacheKey(), keyBefore);
+    release();
+    assert.equal(shader.uniforms.ledReceive.value, 0);
+}
 assert.equal(field.receivers.size, 0);
 field.update(null, 1);
 field.dispose();

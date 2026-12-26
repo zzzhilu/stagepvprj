@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { EditConflict } from '@/lib/client-edits';
 import { useStore } from '@/store/useStore';
 import { startLive, getClientId } from '@/lib/live-session';
 import { sha256Hex } from '@/lib/client-auth';
@@ -19,6 +20,11 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
     const setClientEditMode = useStore((s) => s.setClientEditMode);
     const cues = useStore((s) => s.cues);
     const views = useStore((s) => s.views);
+    const baseline = useRef({ cues, views });
+    const admin = useStore(s => s.mode === 'admin');
+    useEffect(() => {
+        if (admin && !clientEditMode) baseline.current = { cues, views };
+    }, [admin, clientEditMode, cues, views]);
 
     const [showModal, setShowModal] = useState(false);
     const [pw, setPw] = useState('');
@@ -65,11 +71,26 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
         const owner = stageSessionId();
         setSaving(true);
         try {
-            // 僅部分更新允許欄位,不覆蓋專案其他資料
-            await ProjectService.updateProject(projectId, { cues, views });
-            if (owner === stageSessionId()) setSaved({ cues, views, time: new Date().toLocaleTimeString() });
-        } catch {
-            if (owner === stageSessionId()) alert('儲存失敗,請稍後再試');
+            const merged = await ProjectService.saveClientEdits(projectId, baseline.current, { cues, views }, clientEditPasswordHash);
+            if (owner !== stageSessionId()) return;
+            const current = useStore.getState();
+            // A slow network response must not replace edits made while saving.
+            const next = {
+                cues: current.cues === cues ? merged.cues : cues,
+                views: current.views === views ? merged.views : views,
+            };
+            baseline.current = next;
+            if (current.clientEditMode) {
+                useStore.setState({
+                    ...(current.cues === cues && { cues: next.cues }),
+                    ...(current.views === views && { views: next.views }),
+                });
+            }
+            setSaved({ ...next, time: new Date().toLocaleTimeString() });
+        } catch (error) {
+            if (owner === stageSessionId()) alert(error instanceof EditConflict
+                ? '這個 Cue、視角或編輯權限已由其他人變更。本次沒有覆寫資料，請先記下調整，再重新開啟專案。'
+                : '儲存失敗，請檢查網路後重試。');
         } finally {
             setSaving(false);
         }

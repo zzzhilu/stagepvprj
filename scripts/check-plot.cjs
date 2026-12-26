@@ -406,6 +406,12 @@ test('portable stage files rekey all objects, mounts, opted-in tracks and keep e
     const demo = mergeArchive(original, sample, true);
     assert.deepEqual(JSON.parse(exportArchive({ ...original, ...demo })), JSON.parse(file));
     const post = readArchive(exportArchive(original));
+    const scaled = { ...original, stageObjects: structuredClone(original.stageObjects) };
+    scaled.stageObjects[0].ledResponse = 0.17;
+    scaled.stageObjects[1].ledResponse = 0;
+    const scaledArchive = readArchive(exportArchive(scaled));
+    assert.equal(scaledArchive.stageObjects[0].ledResponse, 0.17);
+    assert.equal(scaledArchive.stageObjects[1].ledResponse, 0);
     const invalid = (f) => {
         const obj = structuredClone(post);
         f(obj);
@@ -413,6 +419,9 @@ test('portable stage files rekey all objects, mounts, opted-in tracks and keep e
     };
     invalid((d) => (d.stageObjects[0].parentId = d.stageObjects[1].id));
     invalid((d) => (d.stageObjects[0].parentId = 'missing'));
+    for (const value of [-0.1, 1.1, null, '0.5']) {
+        invalid((d) => (d.stageObjects[0].ledResponse = value));
+    }
     invalid((d) => (d.stageObjects[0].id = d.stageObjects[1].id));
     invalid((d) => (d.stageObjects[0].model_path = 'https://example.invalid/file.glb'));
     invalid((d) => (d.stageObjects[0].model_path = '__kit__:constructor'));

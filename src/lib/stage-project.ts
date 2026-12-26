@@ -157,6 +157,10 @@ export function observeProjectEdits({ review, current, write, onError, onSaved, 
         if (disposed || !current() || isSamplingTimeline()) return;
         let changed = false;
         for (const key of fields) {
+            // The progress page also has a client edit gate. Its manual save
+            // owns these changes, including the temporary pose used to make a cue.
+            if (review && state.clientEditMode && (key === 'views' || key === 'cues' ||
+                key === 'stageObjects' || key === 'stageLights' || key === 'activeViewId')) continue;
             if (state[key] === previous[key]) continue;
             Object.assign(pending, { [key]: state[key] });
             changed = true;

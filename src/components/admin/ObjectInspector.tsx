@@ -162,10 +162,19 @@ export function ObjectInspector({placement=false}:{placement?:boolean}) {
                         checked={!!selectedObject.receiveLed}
                         onChange={e => updateObject(selectedObject.id, { receiveLed: e.target.checked })} />
                     <span>接收 LED 分區溢光
-                        <small className="block text-gray-400">一般與完美渲染 · 強度沿用 LED 溢光</small>
+                        <small className="block text-gray-400">一般與完美渲染皆可用，保留材質和鏡面反射</small>
                     </span>
                 </label>
                 {selectedObject.receiveLed && (
+                    <>
+                    <label className="flex items-center gap-2 px-3 pt-2 text-xs text-gray-300">
+                        物件受光
+                        <input aria-label="物件受光比例" type="range" min={0} max={100} step={1}
+                            value={Math.round((selectedObject.ledResponse ?? 1) * 100)}
+                            className="min-w-0 flex-1 h-8 accent-cyan-400"
+                            onChange={e => updateObject(selectedObject.id, { ledResponse: Number(e.target.value) / 100 })} />
+                        <output className="w-9 text-right tabular-nums">{Math.round((selectedObject.ledResponse ?? 1) * 100)}%</output>
+                    </label>
                     <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-300">
                         全場溢光
                         <input type="range" min={0} max={3} step={0.1} value={spill}
@@ -173,6 +182,7 @@ export function ObjectInspector({placement=false}:{placement?:boolean}) {
                             onChange={e => setSpill(Number(e.target.value))} />
                         <output>{spill.toFixed(1)}×</output>
                     </label>
+                    </>
                 )}
                 </div>
             )}

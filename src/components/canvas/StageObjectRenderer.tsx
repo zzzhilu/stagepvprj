@@ -352,7 +352,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
     }, [clonedGeometries]);
 
     useLedSource(isLedType ? textureMap : null, groupRef, clonedGeometries, nodeTransforms);
-    useLedReceiver(!!object.receiveLed && !isLedType && renderMode === 'beauty', material);
+    useLedReceiver(!!object.receiveLed && !isLedType && renderMode === 'beauty', material, object.ledResponse);
 
     // Back-face black material for emissive objects (LED screens show black on back)
     const backFaceMaterial = useMemo(() => {
@@ -382,6 +382,10 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
 
     // 條件回傳一律放在所有 hooks 之後(hooks 順序在每次 render 必須一致)
     if (!gltfData) return null;
+    if (object.renderModel?.file === object.model_path && object.renderModel.source !== object.model_path &&
+        meshNodes.length !== object.renderModel.meshNames.length) {
+        throw new Error('加速模型缺少物件，改用原始模型。');
+    }
     if (meshNodes.length === 0) {
         return (
             <mesh position={[0, 0, 0]}>

@@ -259,9 +259,9 @@ export default function AdminControls({ projectName, mode = 'free-test', project
 
     return (
         <>
-        {folded && <button className="absolute z-[60] top-3 right-3 rounded-lg bg-gray-800 px-4 py-3 text-sm text-white"
+        {folded && <button className="stage-open-admin absolute z-[60] top-3 right-3 rounded-lg bg-gray-800 px-4 py-3 text-sm text-white"
             onClick={()=>setFolded(false)}>展開後台</button>}
-        <div hidden={folded} className="absolute top-0 right-0 w-96 max-w-full h-full bg-gray-900/95 overflow-y-auto text-white z-50 pointer-events-auto border-l border-gray-700">
+        <div hidden={folded} className="stage-admin-panel absolute top-0 right-0 w-96 max-w-full h-full bg-gray-900/95 overflow-y-auto text-white z-50 pointer-events-auto border-l border-gray-700">
             {/* Share Toast */}
             {shareToast && (
                 <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-green-600 text-white px-4 py-2 rounded-lg z-[100] animate-pulse">
@@ -273,8 +273,8 @@ export default function AdminControls({ projectName, mode = 'free-test', project
                 <div className="flex flex-wrap gap-1 justify-between items-center mb-3">
                     <h2 className="text-xl font-bold">Admin Panel</h2>
                     <div className="flex gap-2">
-                        {!isVideoProgress && <button className="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded"
-                            onClick={()=>setFolded(true)}>收合</button>}
+                        <button className="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded"
+                            onClick={()=>setFolded(true)}>收合</button>
                         <a
                             href={isVideoProgress ? '/video-progress' : '/free-test'}
                             className="text-xs bg-gray-700 px-2 py-1 rounded hover:bg-gray-600 flex items-center"

@@ -100,6 +100,18 @@ main {
   overscroll-behavior: contain;
 }
 .stage-views button, .stage-rigs button { touch-action: manipulation; }
+.stage-review:has(.stage-admin-panel:not([hidden])) .stage-edit-controls {
+  right: calc(24rem + 1rem);
+}
+.stage-review:has(.stage-edit-controls) .stage-open-admin {
+  top: calc(5rem + env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+}
+@media (max-width: 800px) {
+  .stage-review:has(.stage-admin-panel:not([hidden])) .stage-edit-controls {
+    display: none;
+  }
+}
 .stage-camera-menu { max-height: min(300px, 75dvh); overflow-y: auto; }
 .stage-watermark { max-width: min(45vw, 42rem); }
 .stage-image-badge { pointer-events: none; }

@@ -90,7 +90,7 @@ export const ProceduralVenueRenderer = forwardRef<THREE.Group, {
     useEffect(() => () => { fixedMaterials.forEach(m => m.dispose()); }, [fixedMaterials]);
 
     const surfaces = useMemo(() => [mainMaterial, ...fixedMaterials.values()], [mainMaterial, fixedMaterials]);
-    useLedReceiver(!!object.receiveLed && renderMode === 'beauty', surfaces);
+    useLedReceiver(!!object.receiveLed && renderMode === 'beauty', surfaces, object.ledResponse);
 
     const materialFor = (id: MaterialId | null) => (id ? fixedMaterials.get(id) : mainMaterial);
 

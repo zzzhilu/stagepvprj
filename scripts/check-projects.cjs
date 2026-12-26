@@ -11,6 +11,8 @@ const {mergeFolder,syncGDriveFolder} = require('../src/lib/gdrive-sync.ts');
 const {playR2Video,playGDriveVideo,shareStart,missingR2Source} = require('../src/lib/client-playback.ts');
 const {webKitPolling} = require('../src/lib/device.ts');
 const {clientExample} = require('../src/lib/client-example.ts');
+const {clientPatch,clientResult,EditConflict} = require('../src/lib/client-edits.ts');
+const {renderModel} = require('../src/lib/render-model.ts');
 const marker = {id:'m',time:1,cueId:'go'};
 const cue = {id:'go',name:'cue 1',transforms:[],order:1};
 const rig = {id:'lift',name:'lift',type:'translation',axis:'y',min:-1,max:3,defaultValue:1};
@@ -24,6 +26,45 @@ const project = {
     defaultContentId:'locked',activeContentId:'active',activeViewId:null,
 };
 beforeEach(()=>store.setState({...store.getInitialState(),...restoreStageProject(project,'admin')},true));
+
+test('client cue save preserves concurrent work and never writes untouched views',()=>{
+    const view={id:'front',name:'Front',order:1};
+    const base={cues:[cue],views:[view]};
+    const other={...cue,id:'new-by-stage',order:1};
+    const remote={cues:[{...cue,name:'New title'},other],views:[{...view,name:'Updated'}]};
+    const guest={...cue,id:'guest',order:1,rigValues:{lift:2}};
+    const local={cues:[cue,guest],views:[view]};
+    const patch=clientPatch(base,local,remote);
+    assert.deepEqual(patch,{cues:[...remote.cues,{...guest,order:2}]});
+    assert.deepEqual(clientPatch(base,base,remote),{});
+    assert.equal(clientResult(local,{...local,views:[{...view}]}).views,local.views);
+    assert.deepEqual(clientPatch(base,{...base,views:[{...view,name:'New'}]},base),{views:[{...view,name:'New'}]});
+    assert.deepEqual(clientPatch(base,{...base,cues:[{...cue,name:'Edited'}]},{cues:[other, {...cue}]}),
+        {cues:[other,{...cue,name:'Edited'}]});
+    assert.deepEqual(clientPatch(base,local,{cues:[]}),{cues:[guest]});
+});
+
+test('two writers editing the same cue or a deleted cue cannot silently overwrite each other',()=>{
+    const base={cues:[cue],views:[]};
+    const local={...base,cues:[{...cue,name:'local'}]};
+    assert.throws(()=>clientPatch(base,local,{cues:[{...cue,name:'remote'}]}),EditConflict);
+    assert.throws(()=>clientPatch(base,local,{cues:[]}),EditConflict);
+    assert.throws(()=>clientPatch(base,local,{cues:[cue,cue]}),EditConflict);
+    assert.deepEqual(clientPatch(base,local,local),{});
+});
+
+test('delivery copies are optional and pinned to the original file and named mesh selection',()=>{
+    const source='https://example.invalid/a.glb?original=1',file='https://example.invalid/copy.glb?v=2';
+    const o={model_path:source,meshNames:['Stage'],renderModel:{source,file,meshNames:['Stage']}};
+    assert.equal(renderModel(o).model_path,file);
+    assert.equal(o.model_path,source);
+    for (const patch of [{model_path:'__box__'},{model_path:source+'2'},{meshNames:['other']},
+        {meshIndices:[0]},{renderModel:undefined},{renderModel:{...o.renderModel,file:'https://other.invalid/a.glb'}},
+        {renderModel:{...o.renderModel,file:'invalid'}}]) {
+        const model={...o,...patch};
+        assert.equal(renderModel(model),model);
+    }
+});
 
 test('editor, client and review restore rig definitions, crop, darkness and locked content',()=>{
     assert.equal(store.getState().mode,'admin');
