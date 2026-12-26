@@ -2,6 +2,7 @@ import { useFrame } from '@react-three/fiber';
 import { useRef } from 'react';
 import { applyTimelineFrame, cancelRigAnimation, useStore, type StageCue, type RigControl, type VideoTimelineCue } from '@/store/useStore';
 import { compileTimeline, firstTimeline, sampleTimeline } from '@/lib/stage-timeline';
+import { consumePausedFrame } from '@/lib/stage-video';
 import { getTimelineVideo, pendingVideoTime } from './VideoManager';
 
 type Cursor = {
@@ -11,6 +12,7 @@ type Cursor = {
     rigs: RigControl[];
     program: ReturnType<typeof compileTimeline>;
     time: number;
+    followingPausedTimeline?: boolean;
 };
 
 export function VideoTimelineController({ frozen = false }: { frozen?:boolean }) {
@@ -50,13 +52,27 @@ export function VideoTimelineController({ frozen = false }: { frozen?:boolean })
         // A paused iOS decoder can stay in seeking until the next play.
         // Apply the requested pose immediately, then follow decoded time again.
         const time = pendingVideoTime(video) ?? (video.seeking ? state.videoCurrentTime : video.currentTime);
-        if (cursor.time === time) return;
+        // Rejoining at the exact same time can still mean returning from a
+        // locally selected Cue to the presenter's timecoded pose.
+        const hold = state.liveRole === 'following' && state.liveRigHold;
+        const followTimeline = hold && !state.pausedCueId;
+        const rejoin = followTimeline && !cursor.followingPausedTimeline;
+        cursor.followingPausedTimeline = followTimeline;
+        if (consumePausedFrame(video, time, state.videoPlaying || state.isRecordingMode) && !rejoin) {
+            cursor.time = time;
+            return;
+        }
+        if (cursor.time === time && !rejoin) return;
         cursor.time = time;
+        // A late join first recalls the operator's paused Cue, then seeks
+        // its own decoder. Do not overwrite that pose or its light states
+        // with the keyframe under the playhead when the seek completes.
+        if (hold && state.pausedCueId) return;
         const patch = sampleTimeline(cursor.program, state, cursor.time);
         if (patch) {
             // A paused presenter may have adjusted the lift after seeking.
             // Late decoders must not overwrite that explicit pose on join.
-            if (state.liveRole === 'following' && state.liveRigHold) {
+            if (hold) {
                 delete patch.rigValues;
                 if (!patch.stageObjects && !patch.stageLights) return;
             }

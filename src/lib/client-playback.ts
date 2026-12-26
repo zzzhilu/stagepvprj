@@ -74,9 +74,9 @@ export function mediaTexture(video: StageMedia, url: string, original?: ContentT
     };
 }
 
-export function hasMediaTimeline(texture: ContentTexture | undefined) {
+export function hasMediaTimeline(texture: ContentTexture | undefined, state = useStore.getState()) {
     if (!texture || (texture.type !== 'video' && texture.type !== 'r2_video')) return false;
-    const { cues, r2Videos, gdriveVideos } = useStore.getState();
+    const { cues, r2Videos, gdriveVideos } = state;
     const markers = firstTimeline(texture.timelineCues,
         r2Videos.find(v => v.id === texture.id)?.timelineCues,
         gdriveVideos.find(v => v.id === texture.id)?.timelineCues);
@@ -95,7 +95,7 @@ function activate(video: StageMedia, url: string, options: Options) {
         : [...state.contentTextures, texture];
     cancelRigAnimation();
     useStore.setState({
-        contentTextures, activeContentId: video.id,
+        contentTextures, activeContentId: video.id, pausedCueId: null,
         ...(!isImage ? { videoPlaying: options.autoPlay !== false } : {}),
     });
     const cueId = options.cueId || (!hasMediaTimeline(texture) && video.cueId);

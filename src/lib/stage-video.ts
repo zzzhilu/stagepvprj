@@ -39,6 +39,20 @@ export function subscribeVideo(listener: Listener) {
 }
 export function currentVideoTexture() { return source; }
 
+// The take restores both the paused clock and the operator's pose. The
+// decoder will report the same seek again. Treat that frame as already
+// sampled, then let the next real scrub or play sample the timeline.
+const restoredTimes = new WeakMap<HTMLVideoElement, number>();
+export function restorePausedFrame(video: HTMLVideoElement, time: number) {
+    restoredTimes.set(video, time);
+}
+export function consumePausedFrame(video: HTMLVideoElement, time: number, playing: boolean) {
+    const saved = restoredTimes.get(video);
+    if (saved === undefined) return false;
+    restoredTimes.delete(video);
+    return !playing && Math.abs(saved - time) < .0001;
+}
+
 // Attach to the matching decoder after it has data, even when the caller
 // resolved a Drive URL before React installed the replacement video element.
 export function watchReadyVideo(get: () => HTMLVideoElement | null, attach: (v: HTMLVideoElement) => void | (() => void)) {

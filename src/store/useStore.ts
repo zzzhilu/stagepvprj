@@ -538,6 +538,10 @@ interface State {
     /** 直播角色(runtime-only):off=無 / broadcasting=操作端 / following=跟隨中 / pausedFollow=暫離跟隨 */
     liveRole: 'off' | 'broadcasting' | 'following' | 'pausedFollow';
     liveRigHold: boolean;
+    // A paused manual recall is distinct from the Cue highlighted for
+    // editing. A later seek returns to the movie timeline without losing
+    // the editor selection. Never save this temporary choice in a project.
+    pausedCueId: string | null;
     setLiveRole: (r: 'off' | 'broadcasting' | 'following' | 'pausedFollow') => void;
     setClientEditMode: (on: boolean) => void;
 
@@ -676,6 +680,7 @@ export const useStore = create<State>()(
             clientEditMode: false,
             liveRole: 'off',
             liveRigHold: false,
+            pausedCueId: null,
             liteMode: false,
             liteModeDefault: false,
             liteModeKeepIds: [],
@@ -890,6 +895,7 @@ export const useStore = create<State>()(
                         ...(moved ? { stageObjects: objects } : {}),
                         ...(lightChanged ? { stageLights: nextLights } : {}),
                         activeCueId: id,
+                        pausedCueId: !state.videoPlaying && state.activeContentId ? id : null,
                     };
                 });
 
@@ -1188,7 +1194,7 @@ export const useStore = create<State>()(
                     t.id === id ? { ...t, ...updates } : t
                 )
             })),
-            setActiveContent: (id) => set({ activeContentId: id }),
+            setActiveContent: (id) => set({ activeContentId: id, pausedCueId: null }),
             // 鎖定時同時切到該內容顯示;解鎖只清除預設,不動目前顯示
             setDefaultContent: (id) => set(id ? { defaultContentId: id, activeContentId: id } : { defaultContentId: null }),
             setRenderMode: (mode) => set({ renderMode: mode }),
@@ -1199,9 +1205,15 @@ export const useStore = create<State>()(
             setBloomIntensity: (intensity) => set({ bloomIntensity: intensity }),
             setBloomThreshold: (threshold) => set({ bloomThreshold: threshold }),
             setFov: (fov) => set({ fov }),
-            setVideoPlaying: (playing) => set({ videoPlaying: playing }),
+            setVideoPlaying: (playing) => set({ videoPlaying: playing, ...(playing && { pausedCueId: null }) }),
             setVideoVolume: (volume) => set({ videoVolume: volume }),
-            setVideoCurrentTime: (time) => set({ videoCurrentTime: time }),
+            setVideoCurrentTime: (time) => set(state => ({
+                videoCurrentTime: time,
+                // A follower's initial local decoder seek must not release
+                // the presenter's paused Cue. Only a new live frame can.
+                ...(state.pausedCueId && state.liveRole !== 'following' &&
+                    Math.abs(time - state.videoCurrentTime) > 1e-4 && { pausedCueId: null }),
+            })),
             setVideoDuration: (duration) => set({ videoDuration: duration }),
             setRecordingMode: (recording) => set({ isRecordingMode: recording }),
 
@@ -1536,7 +1548,7 @@ const PROJECT_SCOPED_KEYS = [
     'mainLightAzimuth', 'mainLightElevation', 'perfectLightScale', 'liteModeDefault', 'ledSpillIntensity',
     'reflectionMirror', 'reflectionBlur', 'reflectionMetalness',
     'nulls', 'rigs', 'rigValues', 'activeCueId', 'objectBounds', 'selectedNullId', 'selectedObjectId', 'floorReference',
-    'stageLights', 'paperFigures', 'clientEditMode', 'liveRole', 'liveRigHold', 'showCameraModels',
+    'stageLights', 'paperFigures', 'clientEditMode', 'liveRole', 'liveRigHold', 'pausedCueId', 'showCameraModels',
     'toolbarExpanded', 'bottomPanelExpanded', 'firstFrameRendered', 'isRecordingMode', 'recordingHeight', 'capturePending',
     'cameraStreamActive', 'cameraInput', 'cameraStreamMode', 'cameraStreamDeviceId', 'cameraStreamError', 'videoCurrentTime', 'videoDuration', 'videoPlaying',
     'paperFigureMode', 'drawingMode', 'walkMode', 'walkMoveInput', 'measureMode', 'hoveredObjectName',

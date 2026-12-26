@@ -22,10 +22,16 @@ function videoFor(id: string | null) {
 // editor state nor credentials may enter a live document.
 export function stageFrame(state: State, video: HTMLVideoElement | null): LiveFrame {
     const media = state.gdriveVideos.find(v => v.id === state.activeContentId && v.driveFileId && v.filename);
+    // On a timecoded clip the last selected Cue may be stale after a seek.
+    // Send an ID only for an explicit paused recall. Keep the wire format
+    // unchanged: each viewer already owns the objects, lights and poses.
+    const timed = media && hasMediaTimeline(state.contentTextures.find(t => t.id === media.id), state);
+    const cue = timed && (state.videoPlaying || state.pausedCueId !== state.activeCueId)
+        ? null : state.activeCueId;
     return {
         videoId: media?.id ?? null,
         driveFileId: media?.driveFileId ?? null,
-        cueId: state.activeCueId ?? null,
+        cueId: cue ?? null,
         layoutId: (state.clientLayoutOverride === undefined ? state.activeLedLayoutId : state.clientLayoutOverride) ?? null,
         playing: !!(media && video && state.videoPlaying && !video.paused && !video.ended && video.readyState >= 2),
         offset: media && video && Number.isFinite(video.currentTime) ? video.currentTime : 0,
@@ -78,7 +84,7 @@ export function broadcast(project: string, id: string, report: (issue: string) =
     }
     const stop = useStore.subscribe((s, old) => {
         if (isSamplingTimeline()) return;
-        if (s.activeContentId !== old.activeContentId || s.activeCueId !== old.activeCueId ||
+        if (s.activeContentId !== old.activeContentId || s.activeCueId !== old.activeCueId || s.pausedCueId !== old.pausedCueId ||
             s.videoPlaying !== old.videoPlaying || s.clientLayoutOverride !== old.clientLayoutOverride ||
             s.activeLedLayoutId !== old.activeLedLayoutId || s.gdriveVideos !== old.gdriveVideos ||
             (s.rigValues !== old.rigValues && !isRigAnimating())) schedule();
@@ -188,11 +194,16 @@ export function followStage(project: string, report: (text: string) => void, res
         const s = useStore.getState();
         const initial = !applied;
         const hold = !!frame.rigValues && !frame.playing;
-        if (s.liveRigHold !== hold) useStore.setState({ liveRigHold: hold });
         const media = s.contentTextures.find(t => t.id === localId);
         const timed = hasMediaTimeline(media);
+        const pausedCueId = timed && hold && frame.cueId && s.cues.some(c => c.id === frame?.cueId)
+            ? frame.cueId : null;
         const cueChanged = initial || frame.cueId !== applied?.cueId;
         if (frame.cueId && cueChanged && (!timed || !frame.playing)) s.applyCue(frame.cueId);
+        const latest = useStore.getState();
+        if (latest.liveRigHold !== hold || latest.pausedCueId !== pausedCueId) {
+            useStore.setState({ liveRigHold: hold, pausedCueId });
+        }
         if ((initial || applied?.layoutId !== frame.layoutId) && frame.layoutId !== undefined &&
             (frame.layoutId === null || s.ledLayouts.some(l => l.id === frame?.layoutId))) {
             s.setClientLayoutOverride(frame.layoutId);

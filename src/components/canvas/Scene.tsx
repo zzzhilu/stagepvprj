@@ -43,6 +43,7 @@ function RigInvalidator() {
         return useStore.subscribe((state, prev) => {
             if (state.perfectRenderEnabled !== prev.perfectRenderEnabled || state.activeViewId !== prev.activeViewId ||
                 state.stageLights !== prev.stageLights || state.rigValues !== prev.rigValues || state.rigs !== prev.rigs || state.cues !== prev.cues ||
+                state.liveRigHold !== prev.liveRigHold || state.pausedCueId !== prev.pausedCueId ||
                 state.activeContentId !== prev.activeContentId || state.contentTextures !== prev.contentTextures ||
                 state.gdriveVideos !== prev.gdriveVideos || state.r2Videos !== prev.r2Videos ||
                 (!state.videoPlaying && state.videoCurrentTime !== prev.videoCurrentTime)) {

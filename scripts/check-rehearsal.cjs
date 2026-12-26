@@ -20,8 +20,9 @@ const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/re
 const {syncWebKitFrame, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
-const {livePosition} = require('../src/lib/stage-video.ts');
+const {livePosition, restorePausedFrame, consumePausedFrame} = require('../src/lib/stage-video.ts');
 const {isLive, countViewers, presenterStatus, LEASE_MS} = require('../src/lib/live-session.ts');
+const {useStore: store, getProjectStateDefaults} = require('../src/store/useStore.ts');
 
 test('Drive playlist and saved URLs bypass the app while unrelated providers are untouched', async () => {
     const path = '/api/drive/stream/F_id-10';
@@ -73,6 +74,64 @@ test('the wire frame only shares stage values, never the camera, device settings
     assert.equal(unrelated.playing,false);
     assert.equal(unrelated.videoId,null);
     assert.equal(unrelated.offset,0);
+});
+
+test('a paused manual Cue overrides a movie pose until the next seek, even on a repeated recall', () => {
+    const before=store.getState();
+    const cue={id:'open',transforms:[]};
+    const content={id:'D',type:'r2_video',timelineCues:[{cueId:cue.id,time:0}]};
+    const frame=()=>stageFrame(store.getState(),{...video,paused:true});
+    try {
+        store.setState({...getProjectStateDefaults(), ...host, videoPlaying:false, videoCurrentTime:1,
+            cues:[cue], contentTextures:[content]});
+        const s=store.getState();
+        assert.equal(frame().cueId,null);
+        s.applyCue('open');
+        assert.equal(frame().cueId,'open');
+        s.setVideoCurrentTime(1);
+        assert.equal(frame().cueId,'open');
+        s.setVideoCurrentTime(2.5);
+        assert.equal(store.getState().activeCueId,'open');
+        assert.equal(frame().cueId,null);
+        s.applyCue('open');
+        assert.equal(frame().cueId,'open');
+        s.setVideoPlaying(true);
+        s.setVideoPlaying(false);
+        assert.equal(frame().cueId,null);
+        s.applyCue('open');
+        s.setActiveContent('next');
+        s.setActiveContent('D');
+        assert.equal(frame().cueId,null);
+    } finally {store.setState(before,true)}
+});
+
+test('a late follower seeking to the presenter keeps the manual Cue until it acts locally', () => {
+    const before=store.getState();
+    try {
+        store.setState({...getProjectStateDefaults(),liveRole:'following',liveRigHold:true,
+            pausedCueId:'held',activeCueId:'held',videoPlaying:false});
+        const s=store.getState();
+        s.setVideoCurrentTime(4.2);
+        assert.equal(store.getState().pausedCueId,'held');
+        s.setLiveRole('pausedFollow');
+        s.setVideoCurrentTime(7);
+        assert.equal(store.getState().pausedCueId,null);
+        assert.equal(store.getState().liveRigHold,false);
+        assert.equal(getProjectStateDefaults().pausedCueId,null);
+    } finally {store.setState(before,true)}
+});
+
+test('restoring a recorded pose skips just its decoder echo, never a later seek, new clip or playback', () => {
+    const source={}, other={};
+    restorePausedFrame(source,2.5);
+    assert.equal(consumePausedFrame(other,2.5,false),false);
+    assert.equal(consumePausedFrame(source,2.50001,false),true);
+    assert.equal(consumePausedFrame(source,2.5,false),false);
+    restorePausedFrame(source,2.5);
+    assert.equal(consumePausedFrame(source,2.5,true),false);
+    restorePausedFrame(source,2.5);
+    assert.equal(consumePausedFrame(source,3,false),false);
+    assert.equal(consumePausedFrame(source,2.5,false),false);
 });
 
 test('a follower resolves its own Drive entry, including older IDs, and refuses a mismatched file', () => {

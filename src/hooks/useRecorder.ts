@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { getTimelineVideo } from '@/components/canvas/VideoManager';
 import { useStore, cancelRigAnimation, applyTimelineFrame } from '@/store/useStore';
 import { stageSessionId } from '@/lib/stage-project';
+import { restorePausedFrame } from '@/lib/stage-video';
 import { isAppleWebKit } from '@/lib/device';
 import { prepareWebKitCapture, releaseWebKitCapture } from '@/lib/webkit-frame';
 import { connectMovieAudio, type MovieAudio } from '@/lib/recording-audio';
@@ -150,7 +151,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
         video.pause();
         useStore.setState({
-            isRecordingMode: true, recordingHeight: height, videoPlaying: false, videoCurrentTime: 0,
+            isRecordingMode: true, recordingHeight: height, videoPlaying: false, videoCurrentTime: 0, pausedCueId: null,
             drawingMode: false, measureMode: false, walkMode: false, paperFigureMode: false,
             gizmoEnabled: false, selectedObjectId: null, selectedLightId: null, selectedNullId: null,
         });
@@ -289,8 +290,10 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
                     video.muted = previous.muted;
                     video.volume = previous.volume;
                     if (!video.error && video.readyState >= 1) video.currentTime = previous.time;
+                    if (!previous.playing) restorePausedFrame(video, previous.time);
                     applyTimelineFrame({ stageObjects: state.stageObjects, stageLights: state.stageLights, rigValues: state.rigValues });
-                    useStore.setState({ ...restore, videoCurrentTime: previous.time, videoPlaying: previous.playing });
+                    useStore.setState({ ...restore, videoCurrentTime: previous.time, videoPlaying: previous.playing,
+                        pausedCueId: previous.playing ? null : state.pausedCueId });
                     if (previous.playing) void video.play().catch(() => { if (same()) state.setVideoPlaying(false); });
                 } else useStore.setState(restore);
                 if (stageCamera(canvas) === camera) camera.place(original);
