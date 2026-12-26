@@ -49,6 +49,16 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
 
     const hasViews = views.length > 0;
     const hasCues = cues.length > 0;
+    const currentCue = clientEditMode && cues.find(c => c.id === activeCueId);
+    const currentView = clientEditMode && views.find(v => v.id === activeViewId);
+    const editCueName = (id: string, name: string) => {
+        setEditingCueId(id);
+        setEditingCueName(name);
+    };
+    const editViewName = (id: string, name: string) => {
+        const next = window.prompt('視角名稱', name)?.trim();
+        if (next && next !== name) renameView(id, next);
+    };
 
     // Don't render at all if no content
     if (!hasViews && !hasCues && !clientEditMode) return null;
@@ -65,10 +75,12 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                 <div className="text-[10px] uppercase tracking-wider text-gray-500 mb-1.5 font-medium">Cues</div>
                                 <div className="flex flex-wrap gap-1">
                                     {cues.map((cue) => (
-                                        editingCueId === cue.id ? (
+                                        clientEditMode && editingCueId === cue.id ? (
                                             <input
                                                 key={cue.id}
                                                 autoFocus
+                                                enterKeyHint="done"
+                                                onFocus={e => e.currentTarget.select()}
                                                 aria-label="Cue 名稱" value={editingCueName}
                                                 onChange={(e) => setEditingCueName(e.target.value)}
                                                 onBlur={() => { if (editingCueName.trim()) renameCue(cue.id, editingCueName.trim()); setEditingCueId(null); }}
@@ -77,20 +89,20 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                                     if (e.key === 'Enter') e.currentTarget.blur();
                                                     if (e.key === 'Escape') setEditingCueId(null);
                                                 }}
-                                                className="h-8 w-20 px-2 rounded-lg text-xs bg-gray-900 border border-amber-500 text-white focus:outline-none"
+                                                className="h-9 w-28 px-2 rounded-lg text-base bg-gray-900 border border-amber-500 text-white focus:outline-none"
                                             />
                                         ) : (
                                         <button
                                             key={cue.id}
-                                    onClick={() => {
-                                        const state = useStore.getState();
-                                        if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
-                                        applyCue(cue.id);
-                                    }}
+                                            onClick={() => {
+                                                const state = useStore.getState();
+                                                if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
+                                                applyCue(cue.id);
+                                            }}
                                             onDoubleClick={(e) => {
                                                 if (!clientEditMode) return;
                                                 e.stopPropagation();
-                                                setEditingCueId(cue.id); setEditingCueName(cue.name);
+                                                editCueName(cue.id, cue.name);
                                             }}
                                             className={`
                                                 min-w-[32px] h-8 px-2.5 rounded-lg 
@@ -114,6 +126,14 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                                 className="h-8 px-2.5 rounded-lg text-xs bg-amber-500/20 text-amber-300 border border-amber-400/30 hover:bg-amber-500/30"
                                                 title="以當前場景狀態新增 cue"
                                             >+ 新增</button>
+                                            {/* Touch browsers do not consistently dispatch dblclick. */}
+                                            {currentCue && (
+                                                <button
+                                                    type="button" aria-label="修改 Cue 名稱" title="修改選取的 Cue 名稱"
+                                                    onClick={() => editCueName(currentCue.id, currentCue.name)}
+                                                    className="h-8 px-3 rounded-lg text-xs bg-amber-500/10 text-amber-300 border border-amber-400/30 hover:bg-amber-500/25"
+                                                >改名</button>
+                                            )}
                                             {activeCueId && (
                                                 <button
                                                     onClick={() => { if (confirm('以當前機關/場景狀態覆蓋此 cue?')) updateCue(activeCueId); }}
@@ -145,8 +165,7 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                             onDoubleClick={(e) => {
                                                 if (!clientEditMode) return;
                                                 e.stopPropagation();
-                                                const name = window.prompt('視角名稱', view.name);
-                                                if (name && name.trim()) renameView(view.id, name.trim());
+                                                editViewName(view.id, view.name);
                                             }}
                                             className={`
                                                 relative w-12 h-12 rounded-lg overflow-hidden
@@ -182,6 +201,13 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                             className="w-12 h-12 rounded-lg text-lg bg-amber-500/20 text-amber-300 border border-amber-400/30 hover:bg-amber-500/30 flex items-center justify-center"
                                             title="以當前畫面新增視角"
                                         >+</button>
+                                    )}
+                                    {currentView && (
+                                        <button
+                                            type="button" aria-label="修改視角名稱" title="修改選取的視角名稱"
+                                            onClick={() => editViewName(currentView.id, currentView.name)}
+                                            className="w-12 h-12 rounded-lg text-xs bg-amber-500/10 text-amber-300 border border-amber-400/30 hover:bg-amber-500/25"
+                                        >改名</button>
                                     )}
                                 </div>
                             </div>
