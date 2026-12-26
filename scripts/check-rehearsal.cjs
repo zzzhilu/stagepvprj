@@ -214,6 +214,22 @@ test('prefer H.264/AAC, then WebM, and detect a missing recorder', () => {
     assert.match(recordingName('01 / main.mp4','mp4'),/^StagePV_01 - main_.*\.mp4$/);
 });
 
+test('Safari can choose its MP4 profile without changing Chrome on Mac or the WebM fallback', () => {
+    const safari = 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/27.2 Safari/605.1.15';
+    const chrome = 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/146.0.0.0 Safari/537.36';
+    const original = global.MediaRecorder, canvas = global.HTMLCanvasElement;
+    try {
+        global.HTMLCanvasElement = class {captureStream(){}};
+        global.MediaRecorder = {isTypeSupported:()=>true};
+        for (const audio of [true,false]) {
+            assert.deepEqual(recordingFormat(audio,safari),{mime:'video/mp4',ext:'mp4'});
+            assert.match(recordingFormat(audio,chrome).mime,/avc1\.4D4028/);
+        }
+        global.MediaRecorder.isTypeSupported = type => type.startsWith('video/webm');
+        assert.equal(recordingFormat(true,safari).ext,'webm');
+    } finally { global.MediaRecorder = original; global.HTMLCanvasElement = canvas; }
+});
+
 test('download uses the actual MIME type and rejects empty recordings', async () => {
     const sink = await recordingSink('shot.mp4',{ext:'mp4',mime:'video/mp4'},false);
     const fail = ()=>assert.fail();

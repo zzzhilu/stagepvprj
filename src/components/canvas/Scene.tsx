@@ -7,7 +7,7 @@ import { SceneGraph } from './SceneGraph';
 import { Suspense, useEffect, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { setCanvasRef } from '@/components/client/VideoControls';
-import { isMobileDevice } from '@/lib/device';
+import { isAppleWebKit, isMobileDevice } from '@/lib/device';
 import { useCanvasRecovery, WebKitCanvasSync } from './WebKitCanvasSync';
 
 function LoadingFallback() {
@@ -102,6 +102,11 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
     // 行動裝置畫質降載開關:只在「手機/平板」生效,桌機維持完整畫質。
     // 裝置類型一個 session 內不變,故只在掛載時判定一次(Scene 為 ssr:false,僅 client 執行)。
     const [isMobile] = useState<boolean>(() => isMobileDevice());
+    // The preserved MSAA buffer can lose its WebGL context on WebKit
+    // when switching to a recording resolution. The effect passes already
+    // render without MSAA and apply SMAA to the composed image.
+    const [nativeAA] = useState(() => !isMobile &&
+        !(typeof navigator !== 'undefined' && isAppleWebKit(navigator.userAgent)));
     const recovery = useCanvasRecovery();
 
     return (<>
@@ -110,7 +115,7 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
             className={isRecordingMode ? 'stage-recording-viewport' : undefined}
             resize={{ offsetSize: isRecordingMode }}
             gl={{
-                antialias: !isMobile, // 桌機維持 MSAA；手機關閉(SMAA 後處理已涵蓋抗鋸齒,省 backbuffer 記憶體)
+                antialias: nativeAA,
                 powerPreference: 'high-performance',
                 failIfMajorPerformanceCaveat: false,
                 preserveDrawingBuffer: true, // 截圖(ClientToolbar)依賴此 buffer,必須恆開,勿條件化

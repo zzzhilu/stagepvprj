@@ -40,16 +40,21 @@ state.colors=[red,green,blue];state.error=g.getError();
 return state;
 """
 
-def check_movie(driver, host, trace):
+def check_movie(driver, host, trace, tone=False):
     # Only in a fresh automation profile. Never load an existing project, log
     # in, contact a storage provider or replace an existing user's work.
     local=host.startswith('http://127.0.0.1:')
+    fixture=movie_scene()
+    if tone:
+        if not local:
+            raise RuntimeError('Tone fixture is only available on loopback')
+        fixture['contentTextures'][0]['file_path']='/fixture-tone.mp4'
     movie='' if local else base64.b64encode(movie_bytes()).decode()
     trace('Movie source','http-range' if local else 'blob')
     driver.call('/url',{'url':host+'/safari-check.html'})
     created=driver.js("""
         if(localStorage.getItem('stage-preview-storage')!==null)return false;
-        const scene="""+json.dumps(movie_scene())+""";
+        const scene="""+json.dumps(fixture)+""";
         if(location.hostname==='127.0.0.1'){
             localStorage.setItem('stage-preview-storage',JSON.stringify({version:0,state:scene}));
             return true;
@@ -160,7 +165,9 @@ def check_movie(driver, host, trace):
     for _ in range(28):
         time.sleep(.32)
         playing=read()
-        if (playing['time'] or 0)>4.5:
+        # The HTML media clock and the rendered lift update on separate
+        # callbacks. Observe both while the movie is still running.
+        if (playing['time'] or 0)>4.5 and playing['lift']:
             break
     trace('Movie playing',playing)
     if playing['paused'] or not playing['lift'] or (playing['time'] or 0)<=4:
@@ -216,7 +223,7 @@ def independent_movie(driver,host,trace):
     trace('Movie independent',driver.js(query))
 
 
-def check_recording(driver, host, trace):
+def check_recording(driver, host, trace, tone=False):
     """On a Mac, exercise the actual dialog and inspect the film in memory."""
     if driver.platform!='mac' or host!='http://127.0.0.1:4321':
         raise RuntimeError('Recording test restricted to the disposable local Mac fixture')
@@ -245,7 +252,7 @@ def check_recording(driver, host, trace):
         const script=document.createElement('script');
         script.textContent=`{
             const settings=document.querySelectorAll('dialog[open] select');
-            for(const [i,value] of [[1,'720'],[2,'mute']]){
+            for(const [i,value] of [[1,'720'],[2,'"""+('original' if tone else 'mute')+"""']]){
                 settings[i].value=value;
                 settings[i].dispatchEvent(new Event('change',{bubbles:true}));
             }
@@ -257,6 +264,17 @@ def check_recording(driver, host, trace):
                 const mark=()=>document.documentElement.dataset.taken=JSON.stringify(result);
                 fetch(this.href).then(r=>r.blob()).then(file=>{
                     result.size=file.size; result.mime=file.type;
+                    if(file.size && file.size<16*1024*1024) {
+                        const reader=new FileReader();
+                        reader.onload=()=>{
+                            const data=document.createElement('textarea');
+                            data.hidden=true;data.id='local-movie-check';
+                            // The MP4 MIME type can contain several comma-separated codecs.
+                            data.value=reader.result.slice(reader.result.lastIndexOf(',')+1);
+                            document.body.appendChild(data);
+                        };
+                        reader.readAsDataURL(file);
+                    }
                     const v=document.createElement('video');
                     v.muted=true; v.playsInline=true; v.preload='auto';
                     v.style.cssText='position:fixed;width:2px;height:2px;top:0;left:0';
@@ -264,6 +282,8 @@ def check_recording(driver, host, trace):
                     v.onerror=()=>{result.error=v.error?.code||1;mark()};
                     v.onloadedmetadata=()=>{
                         result.seconds=v.duration; result.resolution=[v.videoWidth,v.videoHeight];
+                        result.audioTracks=v.audioTracks?.length??null;
+                        result.signal=document.querySelector('dialog[open]')?.innerText.includes('已加入影片音軌');
                         v.currentTime=1;
                     };
                     v.onseeked=()=>{
@@ -307,4 +327,6 @@ def check_recording(driver, host, trace):
         raise RuntimeError('Mac film has missing or incorrect metadata')
     if not all(n>30 for n in [output['first'][0], output['later'][1], output['later'][2]]):
         raise RuntimeError('Mac recording did not reproduce the test panels')
+    if tone and (not output.get('signal') or output.get('audioTracks')==0):
+        raise RuntimeError('Missing source signal or audio track')
     trace('Movie recorded',True)

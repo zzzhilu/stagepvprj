@@ -1,21 +1,34 @@
-"""Silent, two-panel, range-addressable movie and synthetic Cue fixture."""
+"""Two-panel, range-addressable synthetic Cue fixture. Silent by default."""
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 
-def movie_bytes():
+def movie_bytes(tone=False):
     with tempfile.TemporaryDirectory() as tmp:
         movie=Path(tmp)/'tiles.mp4'
         import shutil
         if not shutil.which('ffmpeg'):
             generator=Path(__file__).with_name('apple-test-video.swift')
             subprocess.run(['swift',str(generator),str(movie)],check=True,timeout=150)
+            if tone:
+                import math, struct, wave
+                target=Path(tmp)/'tone.mp4'
+                wav=Path(tmp)/'level.wav'
+                with wave.open(str(wav),'wb') as test:
+                    test.setparams((1,2,48000,0,'NONE',''))
+                    second=b''.join(struct.pack('<h',round(1400*math.sin(i*math.tau*620/48000)))
+                                    for i in range(48000))
+                    test.writeframes(second*10)
+                combine=generator.with_name('apple-test-audio.swift')
+                subprocess.run(['swift',str(combine),str(movie),str(wav),str(target)],check=True,timeout=150)
+                return target.read_bytes()
         else:
+            sound=['-f','lavfi','-i','sine=f=620:r=48000:d=10','-af','volume=0.34','-c:a','aac'] if tone else ['-an']
             subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
                 "color=c=red:s=384x192:d=10:r=12,drawbox=x=192:w=192:h=192:c=blue:t=fill,drawbox=x=0:w=192:h=192:c=lime:t=fill:enable='gte(t,5)'",
-                '-an','-c:v','libx264','-g','12','-movflags','+faststart','-pix_fmt','yuv420p',str(movie)],check=True)
+                *sound,'-c:v','libx264','-g','12','-movflags','+faststart','-pix_fmt','yuv420p',str(movie)],check=True)
         return movie.read_bytes()
 
 def movie_scene():

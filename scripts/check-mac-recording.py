@@ -4,8 +4,12 @@ Only the synthetic local scene on 127.0.0.1:4321 is used. No login, file
 picker, existing library, screen capture permission or customer media.
 """
 from pathlib import Path
+import base64
 import json
 import runpy
+import subprocess
+import sys
+import tempfile
 import time
 
 from apple_movie import check_movie, check_recording
@@ -86,7 +90,7 @@ READ = "return JSON.parse(document.documentElement.dataset.capture||'{}')"
 
 def controls(driver, trace):
     for kind in ('2d', 'webgl2'):
-        for mime in ('video/mp4;codecs=avc1.4D4028', 'video/mp4', 'video/webm;codecs=vp8'):
+        for mime in ('video/mp4', 'video/mp4;codecs=avc1.4D4028', 'video/webm;codecs=vp8'):
             driver.call('/url', {'url': HOST+'/fixture-canvas.html'})
             if not driver.js("return document.title==='StagePV canvas fixture'"):
                 raise RuntimeError('Expected the isolated canvas test page')
@@ -99,20 +103,73 @@ def controls(driver, trace):
             trace('Movie control',result)
 
 
-def film(driver, trace):
-    check_movie(driver,HOST,trace)
+def check_local_file(driver, trace, tone):
+    # Safari's 2D canvas can itself fail to display a valid frame on a VM.
+    # Check the synthetic blob independently using AVFoundation on that Mac.
+    if driver.js("return location.href")!=HOST+'/simulation':
+        raise RuntimeError('Expected loopback movie fixture')
+    read="const v=document.getElementById('local-movie-check')?.value||'';"
+    size=driver.js(read+"return v.length")
+    if not size or size>24*1024*1024:
+        trace('Movie native',{'file':False})
+        raise RuntimeError('No local ten-second test movie to inspect')
+    data=''.join(driver.js(read+f'return v.slice({i},{i+65536})') for i in range(0,size,65536))
+    content=base64.b64decode(data,validate=True)
+    if sys.platform!='darwin':
+        trace('Movie local',{'bytes':len(content)})
+        return
+    with tempfile.TemporaryDirectory() as temp:
+        file=Path(temp)/'fixture.mp4'
+        file.write_bytes(content)
+        script=Path(__file__).with_name('apple-check-take.swift')
+        result=json.loads(subprocess.check_output(['swift',str(script),str(file)],timeout=150))
+    trace('Movie native',result)
+    if abs(result['duration']-10)>.5 or min(result['first'][0],result['later'][1],result['later'][2])<30:
+        raise RuntimeError('AVFoundation did not decode the expected bars and timing')
+    if tone and (not 612<result['frequency']<628 or result['loud']<8):
+        raise RuntimeError('Missing 620 Hz signal in the recorded file')
+    if not tone and result['tracks']:
+        raise RuntimeError('Expected silent output')
+
+
+def film(driver, trace, tone=False):
+    trace('Movie audio',tone)
+    playback_issue=None
+    try:
+        check_movie(driver,HOST,trace,tone=tone)
+    except RuntimeError as exc:
+        if not str(exc).startswith('Movie failed checks '):
+            raise
+        # Collect recording evidence too. A failed transport check still
+        # fails this job even when a playable movie was produced.
+        playback_issue=exc
+        trace('Failed example',['transport',str(exc)])
     driver.js(OBSERVE)
     try:
-        check_recording(driver,HOST,trace)
+        check_recording(driver,HOST,trace,tone=tone)
+    except Exception:
+        try:
+            check_local_file(driver,trace,tone)
+        except Exception as exc:
+            trace('Failed example',['file',str(exc)[:180]])
+        raise
+    else:
+        check_local_file(driver,trace,tone)
     finally:
         trace('Movie probe',driver.js(READ))
+    if playback_issue:
+        raise playback_issue
+
+
+def with_audio(driver, trace):
+    film(driver,trace,tone=True)
 
 
 if __name__=='__main__':
     safari=runpy.run_path(str(Path(__file__).with_name('check-apple-safari.py')))
     trace=safari['trace']
     failures=0
-    for check in (controls,film):
+    for check in (controls,film,with_audio):
         driver=safari['WebDriver']('mac',None)
         try:
             check(driver,trace)

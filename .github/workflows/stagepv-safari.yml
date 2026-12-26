@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   mac-recording:
-    if: github.event.before == '72252fa243fd4f3deb973f9a5e9a2fe4110e8cd4' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == '07d8ed0a747853cf384c915afa14bf90a44376d1' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +25,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-rigs.mp4","xb").write(movie_bytes())'
+          python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-tone.mp4","xb").write(movie_bytes(tone=True))'
           printf '%s' '<!doctype html><title>StagePV canvas fixture</title><body></body>' > public/fixture-canvas.html
       - name: Compare independent color cards with the local StagePV recorder
         env:

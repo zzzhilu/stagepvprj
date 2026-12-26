@@ -1,8 +1,16 @@
+import { isAppleWebKit } from './device';
+
 export type RecordingFormat = { mime: string; ext: 'mp4' | 'webm' };
 
-export function recordingFormat(audio = true): RecordingFormat | null {
+export function recordingFormat(audio = true,
+    ua = typeof navigator === 'undefined' ? '' : navigator.userAgent): RecordingFormat | null {
     if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function' ||
         typeof HTMLCanvasElement === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') return null;
+    // Some Safari encoders advertise AVC Main L4 but return zero bytes from
+    // a WebGL stream with that constraint. Let Safari choose the MP4 profile.
+    if (isAppleWebKit(ua) && MediaRecorder.isTypeSupported('video/mp4')) {
+        return { mime: 'video/mp4', ext: 'mp4' };
+    }
     const formats = [
         ...['avc1.4D4028', 'avc1.42E028', 'avc1'].map(v =>
             'video/mp4;codecs=' + v + (audio ? ',mp4a.40.2' : '')),
