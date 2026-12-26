@@ -3,12 +3,25 @@ import { useEffect, useRef } from 'react';
 import Hls from 'hls.js';
 import { useFrame, useThree } from '@react-three/fiber';
 import { connectVideo, currentVideoTexture } from '@/lib/stage-video';
-import { isAppleWebKit } from '@/lib/device';
+import { isAppleWebKit, isMobileDevice } from '@/lib/device';
 
 // Global video element that can be accessed by both the renderer and controls
 export let globalVideoElement: HTMLVideoElement | null = null;
 
 let owner: { video: HTMLVideoElement; id: string; url: string } | null = null;
+const firstSeek = new WeakMap<HTMLVideoElement, number>();
+export function pendingVideoTime(video: HTMLVideoElement) { return firstSeek.get(video); }
+export function seekTimelineVideo(video: HTMLVideoElement, time: number) {
+    if (!Number.isFinite(time) || video.readyState < 1) return;
+    // An iPhone may only have the movie header. Repeated seeks before the
+    // first decoded frame can leave WebKit in 'seeking' indefinitely.
+    if (video.readyState < 2 && isMobileDevice() && isAppleWebKit(navigator.userAgent) &&
+        !video.played.length && !video.buffered.length && !video.seeking) {
+        firstSeek.set(video, time);
+    } else if (video.currentTime !== time) {
+        video.currentTime = time;
+    }
+}
 export function getTimelineVideo(id: string, url: string) {
     return owner && owner.id === id && owner.url === url && owner.video === globalVideoElement ? owner.video : null;
 }
@@ -98,6 +111,7 @@ export function VideoManager() {
         // Create video element with iOS Safari compatibility
         const video = document.createElement('video');
         video.crossOrigin = 'anonymous';
+        video.preload = 'auto';
         video.loop = true;
         video.muted = true; // Required for iOS Safari autoplay
         video.playsInline = true; // Required for iOS inline playback
@@ -118,12 +132,36 @@ export function VideoManager() {
         setVideoCurrentTime(0);
         setVideoDuration(0);
         const current = () => video === getTimelineVideo(contentId, videoUrl);
+        let warming = false;
         const updateTime = () => {
-            if (current()) setVideoCurrentTime(video.currentTime);
+            if (current() && !warming && !firstSeek.has(video)) setVideoCurrentTime(video.currentTime);
+        };
+        const firstFrame = () => {
+            if (!current() || video.readyState < 2) return;
+            const state = useStore.getState();
+            const seek = firstSeek.get(video);
+            firstSeek.delete(video);
+            if (warming) {
+                warming = false;
+                if (!state.videoPlaying) {
+                    video.pause();
+                    video.muted = state.videoVolume === 0;
+                }
+                if (!state.videoPlaying && seek === undefined && video.currentTime !== 0) video.currentTime = 0;
+            }
+            if (seek !== undefined && video.currentTime !== seek) video.currentTime = seek;
         };
         const updateDuration = () => {
             if (!current()) return;
             setVideoDuration(Number.isFinite(video.duration) ? video.duration : 0);
+            // iOS does not always honor preload=auto. Prime only the active,
+            // paused, finite clip. The first frame stops the silent playback.
+            if (video.readyState === 1 && video.paused && !useStore.getState().videoPlaying &&
+                isMobileDevice() && isAppleWebKit(navigator.userAgent) && Number.isFinite(video.duration)) {
+                warming = true;
+                video.muted = true;
+                void video.play().then(firstFrame, () => { warming = false; });
+            }
             invalidate();
         };
         const refresh = () => {
@@ -133,6 +171,8 @@ export function VideoManager() {
         };
         video.addEventListener('timeupdate', updateTime);
         video.addEventListener('loadedmetadata', updateDuration);
+        video.addEventListener('loadeddata', firstFrame);
+        video.addEventListener('playing', firstFrame);
         video.addEventListener('loadeddata', refresh);
         video.addEventListener('seeked', refresh);
         const attemptPlay = () => playCurrent(video);
@@ -186,9 +226,7 @@ export function VideoManager() {
             // Non-HLS video (MP4, etc.)
             // Wait for canplay before attempting playback — critical for proxy-streamed
             // GDrive URLs that need time to fetch initial metadata.
-            video.addEventListener('canplay', () => {
-                attemptPlay();
-            }, { once: true });
+            video.addEventListener('canplay', attemptPlay, { once: true });
             video.src = videoUrl;
         }
 
@@ -200,6 +238,9 @@ export function VideoManager() {
             if (videoRef.current === video) videoRef.current = null;
             if (globalVideoElement === video) globalVideoElement = null;
             if (owner?.video === video) owner = null;
+            firstSeek.delete(video);
+            video.removeEventListener('loadeddata', firstFrame);
+            video.removeEventListener('playing', firstFrame);
             video.removeEventListener('loadeddata', refresh);
             video.removeEventListener('seeked', refresh);
             video.removeEventListener('canplay', attemptPlay);

@@ -84,6 +84,9 @@ def check_movie(driver, host, trace):
 
     def press(text):
         n=read()['clicks']
+        # The compact bar can expand after the browser finishes the command.
+        time.sleep(.25)
+        read()
         ref=driver.call('/element',{'using':'css selector','value':'button[aria-label="'+text+'"]'})
         driver.call('/element/'+ref['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
         time.sleep(.3)
@@ -104,6 +107,7 @@ def check_movie(driver, host, trace):
                     trace('Movie touch','unavailable')
         if read()['clicks']==n:
             trace('Movie missed',text)
+            time.sleep(.25)
             driver.js('document.querySelector('+selector+').click()')
 
     def seek(value):

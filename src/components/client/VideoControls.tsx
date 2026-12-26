@@ -2,7 +2,7 @@
 
 import { useStore } from '@/store/useStore';
 import { firstTimeline } from '@/lib/stage-timeline';
-import { globalVideoElement, getTimelineVideo, setPlaybackFromControl } from '../canvas/VideoManager';
+import { globalVideoElement, getTimelineVideo, setPlaybackFromControl, seekTimelineVideo } from '../canvas/VideoManager';
 import { currentVideoTexture, subscribeVideo } from '@/lib/stage-video';
 import { useRef, useEffect, useCallback, useState, useSyncExternalStore } from 'react';
 import { useRecorder, downloadRecording } from '@/hooks/useRecorder';
@@ -266,6 +266,8 @@ export function VideoControls() {
 
     // Handle normal play/pause
     const handlePlayPause = useCallback(() => {
+        const state = useStore.getState();
+        if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
         if (isRecording) {
             // Stop recording if currently recording
             stopRecording();
@@ -313,12 +315,14 @@ export function VideoControls() {
         if (!activeContent || !Number.isFinite(seconds) || isRecording) return;
         const video = getTimelineVideo(activeContent.id, activeContent.file_path);
         if (!video || video.readyState < 1 || !Number.isFinite(video.duration)) return;
+        const state = useStore.getState();
+        if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
         const time = Math.min(video.duration, Math.max(0, seconds));
         if (!useStore.getState().videoPlaying && !video.paused) video.pause();
         // Publish the scrub immediately. Otherwise React restores the old,
         // rounded range value and a trailing change event seeks backwards.
         useStore.getState().setVideoCurrentTime(time);
-        if (video.currentTime !== time) video.currentTime = time;
+        seekTimelineVideo(video, time);
     };
     const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => seek(e.currentTarget.valueAsNumber);
 

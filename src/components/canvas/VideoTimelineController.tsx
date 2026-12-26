@@ -2,7 +2,7 @@ import { useFrame } from '@react-three/fiber';
 import { useRef } from 'react';
 import { applyTimelineFrame, cancelRigAnimation, useStore, type StageCue, type RigControl, type VideoTimelineCue } from '@/store/useStore';
 import { compileTimeline, firstTimeline, sampleTimeline } from '@/lib/stage-timeline';
-import { getTimelineVideo } from './VideoManager';
+import { getTimelineVideo, pendingVideoTime } from './VideoManager';
 
 type Cursor = {
     video: HTMLVideoElement;
@@ -49,7 +49,7 @@ export function VideoTimelineController({ frozen = false }: { frozen?:boolean })
         }
         // A paused iOS decoder can stay in seeking until the next play.
         // Apply the requested pose immediately, then follow decoded time again.
-        const time = video.seeking ? state.videoCurrentTime : video.currentTime;
+        const time = pendingVideoTime(video) ?? (video.seeking ? state.videoCurrentTime : video.currentTime);
         if (cursor.time === time) return;
         cursor.time = time;
         const patch = sampleTimeline(cursor.program, state, cursor.time);
