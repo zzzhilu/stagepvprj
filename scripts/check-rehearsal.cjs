@@ -20,7 +20,7 @@ const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/re
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
 const {livePosition} = require('../src/lib/stage-video.ts');
-const {isLive, countViewers, LEASE_MS} = require('../src/lib/live-session.ts');
+const {isLive, countViewers, presenterStatus, LEASE_MS} = require('../src/lib/live-session.ts');
 
 test('Drive playlist and saved URLs bypass the app while unrelated providers are untouched', async () => {
     const path = '/api/drive/stream/F_id-10';
@@ -94,6 +94,21 @@ test('live offsets, viewer counts and the owner lease age independently', () => 
     assert.equal(livePosition(9.5,true,1000,10,2750),1.25);
     assert.equal(livePosition(9.5,false,1000,10,2750),9.5);
     assert.equal(livePosition(16,false,null,10,5000),10);
+});
+
+test('restarting in the same tab tolerates a stale close until the new show is confirmed', () => {
+    const s = {live:true,lease:1,broadcasterId:'lead',updatedAt:{toMillis:()=>1000}};
+    const closed = {...s,live:false};
+    const check = (seen,room,time=1000) => presenterStatus(seen,room,'lead',time);
+    assert.equal(check(false,null),'pending');
+    assert.equal(check(false,closed),'pending');
+    assert.equal(check(false,s,1000+LEASE_MS),'pending');
+    assert.equal(check(false,s),'active');
+    assert.equal(check(true,s),'active');
+    assert.equal(check(true,closed),'ended');
+    assert.equal(check(true,s,1000+LEASE_MS),'ended');
+    assert.equal(check(true,null),'ended');
+    assert.equal(check(true,{...s,broadcasterId:'other'}),'ended');
 });
 
 const current = {position:[20,6,3],target:[0,3,-2],fov:42};

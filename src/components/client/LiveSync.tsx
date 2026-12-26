@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { stageSessionId } from '@/lib/stage-project';
 import { broadcast, followStage } from '@/lib/live-control';
-import { countViewers, endLive, getClientId, isLive, subscribeLive, viewerHeartbeat, viewerLeave,
+import { countViewers, endLive, getClientId, isLive, presenterStatus, subscribeLive, viewerHeartbeat, viewerLeave,
     type LiveState } from '@/lib/live-session';
 
 // Shared viewer and legacy share links both mount one session per window.
@@ -17,6 +17,7 @@ export function LiveSync({ projectId }: { projectId: string }) {
     const [id] = useState(getClientId);
     const [now, setNow] = useState(Date.now);
     const following = useRef<ReturnType<typeof followStage> | null>(null);
+    const confirmed = useRef(false);
     const live = isLive(room, now);
     const mine = room?.broadcasterId === id;
     const watching = role === 'following' || role === 'pausedFollow';
@@ -33,10 +34,6 @@ export function LiveSync({ projectId }: { projectId: string }) {
                 setRoom(next);
                 setNow(Date.now());
                 setStatus(s => s === '正在重新連線' ? '' : s);
-                const st = useStore.getState();
-                if (st.liveRole === 'broadcasting' && next && next.broadcasterId !== id && isLive(next)) {
-                    st.setLiveRole('off');
-                }
             }, () => {
                 if (!current()) return;
                 if (useStore.getState().liveRole !== 'off') setStatus('正在重新連線');
@@ -49,7 +46,7 @@ export function LiveSync({ projectId }: { projectId: string }) {
             off?.();
             clearTimeout(timer);
         };
-    }, [projectId, id]);
+    }, [projectId]);
     useEffect(() => {
         if (!room?.live) return;
         const timer = setInterval(() => setNow(Date.now()), 5000);
@@ -64,8 +61,14 @@ export function LiveSync({ projectId }: { projectId: string }) {
             st.setClientEditMode(false);
         }
         if (watching && !live) st.setLiveRole('off');
-        if (role === 'broadcasting' && room && mine && !live) st.setLiveRole('off');
-    }, [role, live, mine, edit, room, watching]);
+        if (role !== 'broadcasting') {
+            confirmed.current = false;
+        } else {
+            const phase = presenterStatus(confirmed.current, room, id, now);
+            confirmed.current = phase === 'active';
+            if (phase === 'ended') st.setLiveRole('off');
+        }
+    }, [role, live, mine, edit, room, watching, id, now]);
     useEffect(() => {
         if (!watching || mine) return;
         const beat = () => { void viewerHeartbeat(projectId, id).catch(() => {}); };

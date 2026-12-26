@@ -32,6 +32,14 @@ export function isLive(s: LiveState | null, now = Date.now()): s is LiveState {
     return last == null || now - last < (s.lease === 1 ? LEASE_MS : 6 * 3600_000);
 }
 
+// startLive can commit before the listener sees the new room. The last
+// snapshot may still be the end of a previous show by this same tab.
+// Until confirmation, publishState's transaction checks ownership.
+export function presenterStatus(confirmed: boolean, room: LiveState | null, id: string, now: number) {
+    if (room?.broadcasterId === id && isLive(room, now)) return 'active';
+    return confirmed ? 'ended' : 'pending';
+}
+
 // Duplicated tabs can inherit a copy of sessionStorage. Only a true reload
 // can reuse a presenter ID. This ID distinguishes windows, not authentication.
 let instance: string | undefined;
