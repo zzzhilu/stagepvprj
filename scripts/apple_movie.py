@@ -10,7 +10,9 @@ const r=document.querySelector('input[aria-label="升降測試"]');
 const play=document.querySelector('button[aria-label="播放影片"]');
 const state={duration:t?Number(t.max):null,time:t?Number(t.value):null,
     lift:r?Number(r.value):null,paused:!!play,overflow:document.documentElement.scrollWidth>innerWidth+1,
-    canvas:!!document.querySelector('canvas[data-engine]')};
+    canvas:!!document.querySelector('canvas[data-engine]'),
+    hidden:document.hidden,display:t?.previousElementSibling?.textContent,
+    clicks:Number(document.documentElement.dataset.movieClicks||0)};
 """
 COLORS = """
 const c=document.querySelector('canvas[data-engine]');
@@ -36,12 +38,17 @@ return state;
 def check_movie(driver, host, trace):
     # Only in a fresh automation profile. Never load an existing project, log
     # in, contact a storage provider or replace an existing user's work.
-    movie=base64.b64encode(movie_bytes()).decode()
+    local=host.startswith('http://127.0.0.1:')
+    movie='' if local else base64.b64encode(movie_bytes()).decode()
     trace('Movie encoded',len(movie))
     driver.call('/url',{'url':host+'/safari-check.html'})
     created=driver.js("""
         if(localStorage.getItem('stage-preview-storage')!==null)return false;
         const scene="""+json.dumps(movie_scene())+""";
+        if(location.hostname==='127.0.0.1'){
+            localStorage.setItem('stage-preview-storage',JSON.stringify({version:0,state:scene}));
+            return true;
+        }
         const bytes=Uint8Array.from(atob('"""+movie+"""'),c=>c.charCodeAt(0));
         scene.contentTextures[0].file_path=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));
         localStorage.setItem('stage-preview-storage',JSON.stringify({version:0,state:scene}));
@@ -53,21 +60,44 @@ def check_movie(driver, host, trace):
     """)
     if not created:
         raise RuntimeError('Refusing to replace local preview data')
-    time.sleep(2)
-    driver.call('/frame',{'id':0})
+    if local:
+        driver.call('/url',{'url':host+'/simulation'})
+    else:
+        time.sleep(2)
+        driver.call('/frame',{'id':0})
+    driver.js("""
+        document.addEventListener('click',e=>{
+            if(e.target.closest?.('button[aria-label$="影片"]')){
+                const d=document.documentElement.dataset;
+                d.movieClicks=String(Number(d.movieClicks||0)+1);
+            }
+        },true);
+    """)
 
     def read(colors=False):
         return driver.js(READ+(COLORS if colors else 'return state;'))
 
     def press(text):
+        n=read()['clicks']
         ref=driver.call('/element',{'using':'css selector','value':'button[aria-label="'+text+'"]'})
         driver.call('/element/'+ref['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
+        time.sleep(.3)
+        if read()['clicks']==n:
+            trace('Movie missed',text)
+            selector=json.dumps('button[aria-label="'+text+'"]')
+            driver.js('document.querySelector('+selector+').click()')
 
     def seek(value):
         if not driver.js(READ+"""
             if(!t || t.disabled) return false;
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(t,"""+str(value)+""");
-            for(const name of ['input','change'])t.dispatchEvent(new Event(name,{bubbles:true}));
+            const action=document.createElement('script');
+            action.textContent=`{
+                const t=document.querySelector('input[aria-label="影片進度"]');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(t,"""+str(value)+""");
+                for(const name of ['input','change'])t.dispatchEvent(new Event(name,{bubbles:true}));
+            }`;
+            document.head.appendChild(action);
+            action.remove();
             return true;
         """):
             raise RuntimeError('No active movie timeline')
@@ -126,5 +156,12 @@ def check_movie(driver, host, trace):
     seek(0)
     sample('rewind',0,0,'red')
     if errors:
+        trace('Movie diagnostic',driver.js("""
+            const b=document.querySelector('button[aria-label="播放影片"]');
+            const r=b?.getBoundingClientRect();
+            const hit=r&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+            return {markers:document.querySelectorAll('[title^="Cue:"]').length,
+                visible:!!hit&&b.contains(hit),hidden:document.hidden,allowed:navigator.userActivation?.hasBeenActive};
+        """))
         raise RuntimeError('Movie failed checks '+', '.join(errors))
     trace('Movie pass',True)

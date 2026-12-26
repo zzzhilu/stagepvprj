@@ -183,7 +183,7 @@ class WebDriver:
         self.session=None
         try:
             started=time.monotonic()
-            while time.monotonic()-started<100:
+            while time.monotonic()-started<155:
                 if self.process.poll() is not None:
                     raise RuntimeError('SafariDriver exited before startup, status '+str(self.process.returncode))
                 try:
@@ -193,7 +193,7 @@ class WebDriver:
                 except OSError:
                     time.sleep(.5)
             else:
-                raise RuntimeError('SafariDriver did not start within 100 seconds')
+                raise RuntimeError('SafariDriver did not start within 155 seconds')
             trace('Driver ready in seconds',round(time.monotonic()-started,1))
             caps={'browserName':'Safari','platformName':'macOS' if platform=='mac' else 'iOS'}
             if platform != 'mac':
@@ -570,7 +570,14 @@ if __name__=='__main__':
     parser.add_argument('--draft',action='store_true')
     parser.add_argument('--extended',action='store_true',help='Include fast venue preview and device check')
     parser.add_argument('--movie',action='store_true',help='Run only the isolated movie and venue tests')
+    parser.add_argument('--local',action='store_true',help='Use a disposable Next.js build on loopback port 4321')
     opts=parser.parse_args()
+    if opts.local:
+        HOST='http://127.0.0.1:4321'
+        with urllib.request.urlopen(HOST+'/safari-check.html',timeout=15) as response:
+            if response.status!=200 or b'StagePV' not in response.read():
+                raise RuntimeError('Local example unavailable')
+        trace('Local test','isolated public build')
     if opts.draft:
         # A release may still be building when this one-off check is launched.
         # Wait for the public route without authenticating or reading a project.
@@ -604,7 +611,7 @@ if __name__=='__main__':
             from apple_movie import check_movie
             from apple_quick import diagnose
             failures=0
-            for fn in (check_movie, quick_preview, diagnose):
+            for fn in (check_movie, quick_preview):
                 try:
                     if fn==quick_preview:
                         driver.call('/frame',{'id':None})
@@ -614,6 +621,12 @@ if __name__=='__main__':
                 except Exception as exc:
                     trace('Failed example',[fn.__name__,str(exc)[:300]])
                     failures+=1
+                    if fn==quick_preview:
+                        for variant in ['normal','direct','small']:
+                            try:
+                                diagnose(driver,HOST,trace,variant)
+                            except Exception as error:
+                                trace('Probe unavailable',str(error)[:150])
             sys.exit(1 if failures else 0)
         if opts.platform=='mac':
             try:

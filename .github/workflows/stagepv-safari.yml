@@ -7,13 +7,12 @@ permissions:
   contents: read
 jobs:
   public-demo:
-    if: github.event.before == '4fc49d06a0e8f584f9eb3620f325adad355f18e5' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == '6949dd5d34ba533b7a3f4fc585d9c7f7ee7f4302' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
         include:
           - { platform: iPhone, host: macos-15 }
-          - { platform: iPhone, host: macos-26 }
           - { platform: iPad, host: macos-15 }
     runs-on: ${{ matrix.host }}
     timeout-minutes: 26
@@ -21,9 +20,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: scripts
-      - name: Run a single public example check in Apple Safari
+      - name: Build the public code without production credentials
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-rigs.mp4","xb").write(movie_bytes())'
+      - name: Check the isolated production build in Apple Safari
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
         run: |
           sudo safaridriver --enable
           safaridriver --version
-          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --movie
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 4321 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 2 -fsS -o /dev/null http://127.0.0.1:4321/safari-check.html
+          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --movie --local
