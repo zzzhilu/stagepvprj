@@ -89,12 +89,12 @@ export function designObjects(source: Data, space: DesignSpace, warnings: string
     // Screens use the tiny, bundled one-metre UV tile. A draft can describe
     // a pixel map but may never supply a URL or initiate an asset upload.
     const layoutMap: LedLayout = {id:'mapping',name:'LED 排列',canvasWidth:0,canvasHeight:0,rects:[]};
-    for (const input of items(source.screens, 'screens', 32)) {
+    for (const input of items(source.screens, 'screens', 128)) {
         const o = record(input, 'screens', 'id name ' + placeFields + ' size resolution origin');
         const id = key(o.id,'screen.id');
         const [width,height] = pair(o.size, id + '.size', .01,200);
         const [w,h] = pair(o.resolution, id + '.resolution', 1,65536);
-        const [x,y] = o.origin === undefined ? [layoutMap.canvasWidth,0] : pair(o.origin, id + '.origin',0,65535);
+        const [x,y] = o.origin === undefined ? [source.ledLayouts===undefined ? layoutMap.canvasWidth : 0,0] : pair(o.origin, id + '.origin',0,65535);
         if (![w,h,x,y].every(Number.isInteger) || x+w > 65536 || y+h > 65536)
             throw new Error(id + ' 的像素範圍須為整數，且畫布上限為 65536。');
         const pose = space.pose(o,id);

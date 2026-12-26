@@ -3,6 +3,7 @@ import type { CameraView } from '@/store/useStore';
 import { NEW_PROJECT_LIGHTING } from '../stage-lighting';
 import { choreography } from './choreography';
 import { designObjects } from './objects';
+import { designLayouts } from './led-layouts';
 import { designSpace } from './space';
 import { drawing, flag, items, key, num, record, word, xyz } from './validate';
 
@@ -32,14 +33,15 @@ export function compileDesign(text: string) {
     let json: unknown;
     try { json = JSON.parse(text.replace(/^\uFEFF/,'')); }
     catch { throw new Error('草稿 JSON 語法有誤，請檢查引號與逗號。'); }
-    const source = record(json,'草稿','format name venue layout house plan decks trusses models screens rigs formations cues views testCard review');
+    const source = record(json,'草稿','format name venue layout house plan decks trusses models screens ledLayouts rigs formations cues views testCard review');
     if (source.format !== DESIGN_FORMAT) throw new Error('請選擇 StagePV.design.1 完整專案草稿。');
     const name = word(source.name,'name');
     const warnings = items(source.review,'review',30).map(v => word(v,'review',220));
     const floorRegistration = source.plan === undefined ? null : drawing(source.plan);
     const space = designSpace(floorRegistration ?? undefined);
     if (space.fit && !space.fit.errors.length) warnings.push('僅以 A、B 對位，尚缺獨立檢核點。');
-    const {stageObjects, ledLayouts, venueName, layoutName} = designObjects(source,space,warnings);
+    const {stageObjects, ledLayouts: baseLayout, venueName, layoutName} = designObjects(source,space,warnings);
+    const ledLayouts=designLayouts(source.ledLayouts,baseLayout,warnings);
     const {rigs,cues,moving,formationCount} = choreography(source,stageObjects,space,warnings);
     for (const rig of rigs) {
         const target = stageObjects.find(o => o.id === rig.targetId)!;

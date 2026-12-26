@@ -166,3 +166,55 @@ test('source model vs plan verification rejects drift, name ambiguity and Z conv
     ]));
     close(r.yaw,28);close(r.width,8);close(r.depth,.4);
 });
+
+const ledSample=require('../src/lib/design/led.design.json');
+const multi=(change=()=>{})=>{
+    const doc=structuredClone(ledSample);
+    change(doc);
+    return compileDesign(JSON.stringify(doc));
+};
+test('two UV variants preserve native resolution, non-square packing, order and author opt-in',()=>{
+    const {project:p,bytes}=multi();
+    assert.equal(p.ledLayouts.length,2);
+    assert.equal(p.activeLedLayoutId,'full');
+    assert.ok(!p.autoMatchLedLayout);
+    assert.ok(bytes<12000);
+    assert.deepEqual(p.ledLayouts[1].rects,[{objectId:'strip',x:7,y:227,w:1856,h:145,enabled:true}]);
+    assert.deepEqual(p.stageObjects.find(o=>o.id==='strip').ledResolution,{w:1920,h:150});
+    assert.deepEqual(p.ledLayouts[0].rects[1],{objectId:'back',x:320,y:176,w:1280,h:720,enabled:true});
+    const {matchLedLayout,singleLedId}=require('../src/lib/led-auto.ts');
+    for(const [w,h,id] of [[1920,1200,'full'],[1870,600,'banner'],[935,300,'banner'],
+        [1280,720,singleLedId('back')],[320,720,null],[1080,1920,null]]) {
+        assert.equal(matchLedLayout(w,h,p.ledLayouts,p.stageObjects),id);
+    }
+});
+test('layout definitions cannot smuggle routes, project flags or unsafe and ambiguous rectangles',()=>{
+    for(const change of [
+        d=>d.autoMatchLedLayout=true, d=>d.ledLayouts=[], d=>d.screens=[],
+        d=>d.ledLayouts[1].id='full',d=>d.ledLayouts[1].name='全場 a',
+        d=>d.ledLayouts[1].id='__default__',d=>d.ledLayouts[0].arena={},
+        d=>d.ledLayouts[1].canvasWidth=0,d=>d.ledLayouts[1].canvasHeight=1.3,
+        d=>d.ledLayouts[1].manualOnly='true',d=>d.ledLayouts[0].rects=[],
+        d=>d.ledLayouts[1].rects.push(d.ledLayouts[1].rects[0]),
+        d=>d.ledLayouts[1].rects[0].objectId='vocal',d=>d.ledLayouts[1].rects[0].w=1870,
+        d=>d.ledLayouts[1].rects[0].x=-1,d=>d.ledLayouts[1].rects[0].h=.5,
+        d=>d.ledLayouts[1].rects[0].sourceId='other',d=>d.ledLayouts[1].rects[0].enabled=0,
+    ]) assert.throws(()=>multi(change));
+});
+test('same ratio and blackout variants produce specific handoff hints and manual-only stays selectable',()=>{
+    const same=d=>Object.assign(d.ledLayouts[1],{canvasWidth:3840,canvasHeight:2400});
+    assert.ok(multi(same).warnings.some(w=>w.includes('比例相同')));
+    const manual=multi(d=>{same(d);d.ledLayouts[1].manualOnly=true;});
+    assert.ok(manual.project.ledLayouts[1].manualOnly);
+    assert.ok(!manual.warnings.some(w=>w.includes('比例相同')));
+    const dark=multi(d=>d.ledLayouts[1].rects[0].enabled=false);
+    assert.ok(dark.warnings.some(w=>w.includes('黑屏')));
+});
+test('more than 32 physical LEDs can use an explicit map without inventing a 65k horizontal canvas',()=>{
+    const draft=multi(d=>{
+        d.screens=Array.from({length:36},(_,i)=>({...d.screens[0],id:'led'+i,resolution:[2048,1080]}));
+        d.ledLayouts=[{id:'all',name:'All',canvasWidth:12288,canvasHeight:6480,
+            rects:d.screens.map((o,i)=>({objectId:o.id,x:(i%6)*2048,y:Math.floor(i/6)*1080}))}];
+    });
+    assert.equal(draft.project.ledLayouts[0].rects.length,36);
+});

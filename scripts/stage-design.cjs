@@ -28,6 +28,8 @@ function run() {
     const summary={
         venue:venueName,layout:layoutName,bytes,objects:project.stageObjects.length,
         rigs:project.rigs.length,views:project.views.length,cues:project.cues.length,tracked,formationCount,
+        ledLayouts:project.ledLayouts.map(l=>({id:l.id,name:l.name,width:l.canvasWidth,height:l.canvasHeight,
+            enabled:l.rects.filter(r=>r.enabled).length,manualOnly:!!l.manualOnly,initial:l.id===project.activeLedLayoutId})),
         plan:fit ? {mmPerPixel:fit.ratio*1000,yawDeg:fit.yaw*180/Math.PI,checkErrorM:fit.errors} : null,
         reference,warnings,
     };

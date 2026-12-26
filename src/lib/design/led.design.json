@@ -1,0 +1,62 @@
+{
+  "format": "StagePV.design.1",
+  "name": "小巨蛋｜五面 LED 與台口獨立播放",
+  "venue": "taipei-arena",
+  "layout": "end",
+  "house": {"stage":false,"floor":true,"overhead":true,"pa":true},
+  "decks": [
+    {"id":"main","name":"主台","at":[0,0,-6.2],"size":[22,1.5,12.4]},
+    {"id":"drumDeck","name":"鼓台升降","at":[-3.85,1.5,-7.4],"size":[3.4,0.35,2.4]},
+    {"id":"keysDeck","name":"鍵盤台","at":[3.85,1.5,-7.4],"size":[3.4,0.35,2.4]}
+  ],
+  "trusses": [
+    {"id":"rear","name":"後桁架","from":[-10.6,-11.25],"to":[10.6,-11.25],"y":10.96,"section":[0.46,0.46]},
+    {"id":"front","name":"前桁架","from":[-10.6,-1.6],"to":[10.6,-1.6],"y":10.96,"section":[0.4,0.4]},
+    {"id":"sideL","name":"左桁架","from":[-10.6,-11.25],"to":[-10.6,-1.6],"y":10.96,"section":[0.4,0.4]},
+    {"id":"sideR","name":"右桁架","from":[10.6,-11.25],"to":[10.6,-1.6],"y":10.96,"section":[0.4,0.4]}
+  ],
+  "screens":[
+    {"id":"left","name":"左側屏","at":[-8.46,5.35,-11.15],"size":[3.2,7.2],"resolution":[320,720],"yaw":13},
+    {"id":"back","name":"主背屏","at":[0,5.35,-11.5],"size":[12.8,7.2],"resolution":[1280,720]},
+    {"id":"right","name":"右側屏","at":[8.46,5.35,-11.15],"size":[3.2,7.2],"resolution":[320,720],"yaw":-13},
+    {"id":"strip","name":"台口橫屏","at":[0,0.94,0.05],"size":[12.8,1],"resolution":[1920,150]},
+    {"id":"sky","name":"中央吊屏","at":[0,9.92,-10.95],"size":[10.6,1.36],"resolution":[1060,136]}
+  ],
+  "ledLayouts":[
+    {"id":"full","name":"全場 A","canvasWidth":1920,"canvasHeight":1200,"rects":[
+      {"objectId":"left","x":0,"y":176},
+      {"objectId":"back","x":320,"y":176},
+      {"objectId":"right","x":1600,"y":176},
+      {"objectId":"strip","x":0,"y":940},
+      {"objectId":"sky","x":430,"y":8}
+    ]},
+    {"id":"banner","name":"橫屏 B","canvasWidth":1870,"canvasHeight":600,"rects":[
+      {"objectId":"strip","x":7,"y":227,"w":1856,"h":145}
+    ]}
+  ],
+  "testCard":true,
+  "models":[
+    {"id":"vocal","kind":"singer","name":"主唱","at":[0,1.5,-1.95]},
+    {"id":"gt","kind":"guitar","name":"吉他手","at":[-4.7,1.5,-3.4],"yaw":13},
+    {"id":"bass","kind":"bass","name":"貝斯手","at":[4.7,1.5,-3.4],"yaw":-13},
+    {"id":"drums","kind":"drummer","on":"drumDeck","at":[0,0,0]},
+    {"id":"keys","kind":"keys","on":"keysDeck","at":[0,0,0],"yaw":-12},
+    {"id":"monitorL","kind":"wedge","at":[-1.25,1.5,-0.56],"yaw":165},
+    {"id":"monitorR","kind":"wedge","at":[1.25,1.5,-0.56],"yaw":-165}
+  ],
+  "rigs":[{"id":"lift","name":"鼓台升降","target":"drumDeck","type":"translation","axis":"y","min":0,"max":1.1,"default":0}],
+  "cues":[
+    {"id":"open","name":"01｜開場","rigs":{"lift":0},"moves":[{"id":"gt","at":[-4.7,1.5,-3.4],"yaw":13}]},
+    {"id":"solo","name":"02｜吉他前移","rigs":{"lift":1.1},"moves":[{"id":"gt","at":[-1.9,1.5,-1.85],"yaw":18}]},
+    {"id":"backline","name":"03｜回位","rigs":{"lift":0},"moves":[{"id":"gt","at":[-4.7,1.5,-3.4],"yaw":13}]}
+  ],
+  "views":[
+    {"id":"frontView","name":"正面","eye":[0,6.8,34],"target":[0,4.85,-6.2],"fov":24.6},
+    {"id":"wideView","name":"全場","eye":[-4.5,8.5,21],"target":[0,4.8,-6.5],"fov":36},
+    {"id":"topView","name":"舞台俯視","eye":[0,27,-6.09],"target":[0,1.5,-6.1],"fov":40}
+  ],
+  "review":[
+    "舞台、桁架及升降行程為示範尺寸，請以實際場館圖面核對。",
+    "A 顯示五面，B 從 1870 × 600 的畫布中央取 1856 × 145，只亮台口，長寬比與原生橫屏一致。"
+  ]
+}

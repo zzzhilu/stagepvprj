@@ -9,6 +9,8 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ADMIN_AUTH_KEY, adminAuthHeaders } from '@/lib/admin-client';
 import { compileDesign, DESIGN_FILE_LIMIT, type CompiledDesign } from '@/lib/design/compile';
 import example from '@/lib/design/arena.design.json';
+import ledExample from '@/lib/design/led.design.json';
+import { singleLedId, singleLedLayout } from '@/lib/led-auto';
 import { beginStageSession, restoreStageProject } from '@/lib/stage-project';
 import { WORK_LIGHTS } from '@/lib/stage-lighting';
 import { previewLocalScene, useStore } from '@/store/useStore';
@@ -20,7 +22,8 @@ const Scene = dynamic(() => import('@/components/canvas/Scene'), {
 const secondary = 'rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm px-3 py-2 min-h-10 disabled:opacity-50';
 const primary = 'rounded-lg bg-teal-300 hover:bg-teal-200 text-slate-950 px-4 min-h-11 font-semibold text-sm disabled:opacity-40';
 const label = 'text-xs text-slate-400';
-const sample = JSON.stringify(example);
+const samples = { band:JSON.stringify(example), led:JSON.stringify(ledExample) };
+type Sample = keyof typeof samples;
 function load(text: string) {
     const design = compileDesign(text);
     return {...design,text};
@@ -44,6 +47,8 @@ function Preview({design}:{design:CompiledDesign}) {
     const work=useStore(s=>s.ambientIntensity===WORK_LIGHTS.ambientIntensity);
     const led=useStore(s=>s.activeContentId);
     const project=design.project;
+    const uv=useStore(s=>s.clientLayoutOverride??s.activeLedLayoutId);
+    const screens=project.stageObjects.filter(o=>o.ledResolution && o.instances.length===1);
     return <section className="min-w-0 flex flex-col gap-3 lg:h-full lg:min-h-0">
         <div className="relative isolate overflow-hidden rounded-2xl border border-white/10 bg-black h-[41dvh] min-h-56 lg:flex-1 lg:min-h-0">
             <ErrorBoundary><Scene /></ErrorBoundary>
@@ -59,6 +64,25 @@ function Preview({design}:{design:CompiledDesign}) {
                     {project.views.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
                 </select>
             </label>
+            {(project.ledLayouts?.length??0)>0 && screens.length>0 &&
+                (screens.length>1 || (project.ledLayouts?.length??0)>1) && <label className="min-w-0 flex items-center gap-2 text-xs text-slate-400">
+                試看 UV
+                <select aria-label="試看 LED 排列" value={uv??''} className={secondary+' min-w-0 max-w-64 [color-scheme:dark]'}
+                    onChange={e=>{
+                        const id=e.currentTarget.value;
+                        const single=singleLedLayout(id,project.stageObjects);
+                        if (!single&&!project.ledLayouts?.some(l=>l.id===id))return;
+                        // Temporary preview only. The draft and any future project keep the first layout.
+                        useStore.setState({clientLayoutOverride:id,clientSingleLedLayout:single});
+                    }}>
+                    <optgroup label="影片排列">
+                        {project.ledLayouts?.map(l=><option key={l.id} value={l.id}>{l.name} · {l.canvasWidth} × {l.canvasHeight}</option>)}
+                    </optgroup>
+                    <optgroup label="單面檢查">
+                        {screens.map(o=><option key={o.id} value={singleLedId(o.id)}>單屏 · {o.name||o.id}</option>)}
+                    </optgroup>
+                </select>
+            </label>}
             <button className={secondary} onClick={()=>useStore.setState(work?{
                 ambientIntensity:project.ambientIntensity,directionalIntensity:project.directionalIntensity,envIntensity:project.envIntensity,
             }:WORK_LIGHTS)}>{work?'回到暗場':'開工作燈'}</button>
@@ -79,29 +103,35 @@ function Preview({design}:{design:CompiledDesign}) {
 // camera, work light and Cue auditions run against a temporary local store.
 export default function DesignPage() {
     const router=useRouter();
-    const [draft,setDraft]=useState(()=>load(sample));
+    const [draft,setDraft]=useState(()=>load(samples.band));
     const [name,setName]=useState(draft.project.name);
     const [ready,setReady]=useState(false);
     const [admin,setAdmin]=useState(false);
     const [error,setError]=useState('');
     const [fileError,setFileError]=useState('');
     const [busy,setBusy]=useState(false);
-    const [isSample,setSample]=useState(true);
+    const [isSample,setSample]=useState<Sample|null>('band');
     const [version,setVersion]=useState(0);
     const [confirm,setConfirm]=useState(false);
     const [created,setCreated]=useState('');
     const file=useRef<HTMLInputElement>(null);
     const saving=useRef(false);
-    const latest=useRef(0);
+    const latest=useRef({request:0});
 
     useEffect(()=>{
+        const tracker=latest.current;
         const session=beginStageSession();
-        const close=previewLocalScene(restoreStageProject(load(sample).project,'client'));
+        const variant=new URLSearchParams(location.search).get('sample')==='led' ? 'led' : 'band';
+        const initial=load(samples[variant]);
+        const close=previewLocalScene(restoreStageProject(initial.project,'client'));
         const id=requestAnimationFrame(()=>{
+            setDraft(initial);
+            setName(initial.project.name);
+            setSample(variant);
             setReady(true);
             setAdmin(!!sessionStorage.getItem(ADMIN_AUTH_KEY));
         });
-        return ()=>{ latest.current++; cancelAnimationFrame(id); close(); session.close(); };
+        return ()=>{ tracker.request++; cancelAnimationFrame(id); close(); session.close(); };
     },[]);
 
     function replace(next:Draft,reset:boolean) {
@@ -116,20 +146,29 @@ export default function DesignPage() {
         setFileError('');
     }
 
+    function showSample(which:Sample) {
+        replace(load(samples[which]),true);
+        setSample(which);
+        const url=new URL(location.href);
+        if (which==='led')url.searchParams.set('sample','led');
+        else url.searchParams.delete('sample');
+        history.replaceState(history.state,'',url);
+    }
+
     async function choose(input:File) {
-        const request=++latest.current;
+        const request=++latest.current.request;
         setBusy(true);
         setConfirm(false);
         try {
             if(input.size>DESIGN_FILE_LIMIT) throw new Error('請選取 1.5 MB 以內的設計 JSON。');
             const text=await input.text();
-            if(request!==latest.current) return;
+            if(request!==latest.current.request) return;
             replace(load(text),true);
-            setSample(false);
+            setSample(null);
         } catch(e) {
-            if(request===latest.current) setFileError(message(e)+' 畫面仍為前一份草稿。');
+            if(request===latest.current.request) setFileError(message(e)+' 畫面仍為前一份草稿。');
         } finally {
-            if(request===latest.current) setBusy(false);
+            if(request===latest.current.request) setBusy(false);
         }
     }
 
@@ -165,7 +204,8 @@ export default function DesignPage() {
                     <h1 className="text-sm text-slate-300 border-l border-slate-700 pl-3">AI 草稿預覽</h1>
                 </div>
                 <div className="flex gap-2 items-center flex-wrap">
-                    {!isSample && <button className={secondary} disabled={busy} onClick={()=>{replace(load(sample),true);setSample(true);}}>看示範</button>}
+                    {isSample!=='band' && <button className={secondary} disabled={!ready||busy} onClick={()=>showSample('band')}>樂團換位示範</button>}
+                    {isSample!=='led' && <button className={secondary} disabled={!ready||busy} onClick={()=>showSample('led')}>五面 LED 示範</button>}
                     <button className={secondary} disabled={!name.trim() || busy} onClick={()=>download(draft,name)}>下載草稿</button>
                     <input type="file" ref={file} hidden aria-label="匯入 AI 草稿" accept=".json,application/json"
                         onChange={e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)void choose(f);}} />
@@ -176,7 +216,7 @@ export default function DesignPage() {
                 {ready ? <Preview key={version} design={draft} /> : <div aria-busy="true" />}
                 <aside className="min-w-0 min-h-0 lg:overflow-auto bg-[#111824] rounded-2xl border border-white/10 px-4 py-5 space-y-5">
                     <div>
-                        <p className="text-xs text-teal-200">{isSample?'小巨蛋示範 · 假設尺寸':'本機草稿'}　/　尚未上傳</p>
+                        <p className="text-xs text-teal-200">{isSample==='led'?'五面 LED 示範 · 假設尺寸':isSample?'小巨蛋示範 · 假設尺寸':'本機草稿'}　/　尚未上傳</p>
                         <label className="block mt-3 text-sm text-slate-300">專案名稱
                             <input className="block w-full text-base mt-1 rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-50"
                                 maxLength={100} disabled={busy} value={name} onChange={e=>{setName(e.currentTarget.value);setConfirm(false);}} />
@@ -199,6 +239,10 @@ export default function DesignPage() {
                         {draft.fit && <p className="text-xs text-teal-200 mt-2">每像素 {(draft.fit.ratio*1000).toFixed(2)} mm
                             {draft.fit.errors.length>0 && ' · 最大誤差 '+draft.fit.residual.toFixed(3)+' m'}</p>}
                     </div>
+                    {(p.ledLayouts?.length??0)>1 && <div className="border-t border-white/10 pt-4">
+                        <h2 className="text-sm text-teal-200">LED 排列 · {p.ledLayouts?.length} 組</h2>
+                        <p className={label+' leading-relaxed mt-2'}>可在舞台下方切換排列或單屏試看。建案保留所有排列，以「{p.ledLayouts?.[0].name}」開場。Drive 自動配對預設關閉。</p>
+                    </div>}
                     {!!draft.warnings.length && <div className="border-t border-white/10 pt-4">
                         <h2 className="text-amber-100 text-sm">交接前核對</h2>
                         <ul className="list-disc pl-4 space-y-1 text-sm text-slate-300 mt-2">

@@ -94,6 +94,32 @@
 
 `moves` 是陣列，每項指定 `id` 和新位置或 `yaw`。任何被移動的角色都會自動啟用位置追蹤，所有 Cue 都有該角色的完整快照。只想先開追蹤可用 `track:true`。固定物件不用勾選。鼓台升降請控制鼓台，鼓手掛載後自然跟隨，不要再加一次行程。
 
+## 同一個舞台交付多組 LED 排列
+
+- 以 `screens[].resolution` 記錄單片 LED 的實際原生像素。舞台 `size` 是公尺。影片的畫布、取樣位置、縮放和各面開關另放在 `ledLayouts`。省略該欄位時保留原有 `origin` 排法。最多 128 面 LED、64 組自訂排列，仍須通過專案整體大小檢查。
+- 每組定義一個唯一的 `id` 和 `name`，第一組為建案初始排列。`canvasWidth`、`canvasHeight` 是影片的完整尺寸，單邊上限 32768 px。每個 `objectId` 指向一個 `screens[].id`，同一組只能使用一次。座標以畫布左上為原點，X 往右、Y 往下，須用整數像素且在畫布內。省略 `w` 或 `h` 時採用對應的原生寬或高。未列出或 `enabled:false` 的 LED 保持黑屏。
+- 下方片段搭配 [五面 LED 示範](https://stagepv.toolbox.zzzhi.art/v2/design?sample=led) 的螢幕名稱。完整檔案可由示範頁下載。B 在整幅影片的中央取樣，保留台口橫屏的比例。此取樣範圍是示範假設，建案時請依實際影片拼接圖或 Arena 的 Input Selection 逐一核對。
+
+```json
+{
+  "ledLayouts": [
+    {"id":"full","name":"全場 A","canvasWidth":1920,"canvasHeight":1200,"rects":[
+      {"objectId":"left","x":0,"y":176},
+      {"objectId":"back","x":320,"y":176},
+      {"objectId":"right","x":1600,"y":176},
+      {"objectId":"strip","x":0,"y":940},
+      {"objectId":"sky","x":430,"y":8}
+    ]},
+    {"id":"banner","name":"橫屏 B","canvasWidth":1870,"canvasHeight":600,"rects":[
+      {"objectId":"strip","x":7,"y":227,"w":1856,"h":145}
+    ]}
+  ]
+}
+```
+
+- 先在草稿頁「試看 UV」逐組查看，單屏檢查可以分別看左右屏，不會改動開場設定。用 `node scripts/stage-design.cjs 草稿.design.json` 確認初始排列、寬高、啟用數和警告。多份相同比例或相同尺寸的備用排列可設 `manualOnly:true`，保留手動指定能力。
+- 建案後由作者在「影像進度 → 內容上傳區 → LED 排列」決定是否開啟 Drive 自動配對 UV。既有的影片指定與檔名優先，尺寸或比例有多個候選時會回到預設 UV。放映前請試算整幅、縮圖、主背屏、重複尺寸與直式影片。客戶留言是另一個專案開關。草稿不夾帶這兩個開關、密碼、原始 XML 或實體設備路由。
+
 ## 人物與器材代號
 
 - 演出可用 `singer` 主唱、`backing` 和聲、`guitar` 吉他、`bass` 貝斯、`drummer` 鼓手與鼓組、`piano` 鋼琴手與琴、`keys` 電子琴手與琴、`dancer`、`turn`、`stand`。人物採灰色中性外觀。
@@ -170,4 +196,4 @@ node scripts/stage-design.cjs ../show/seed.json --measure ../show/measure.json -
 
 ## 可貼給 AI 的指令
 
-> 請讀 StagePV-AI.md。依這批模型、平面圖、樂手站位與 Cue 資料建立新案草稿，採夜間暗場。先量 GLB，核對比例、台口與第三個檢核點。能用台板、桁架、灰色角色和機關重建的部分請程序化處理。用同一批角色做各段換位，固定人物不要跟 Cue 亂跑。把推估與衝突寫入 review，跑本機驗證，給我可匯入的完整 JSON、預覽與待確認清單。我會接手細修。
+> 請讀 StagePV-AI.md。依這批模型、平面圖、樂手站位與 Cue 資料建立新案草稿，採夜間暗場。先量 GLB，核對比例、台口與第三個檢核點。能用台板、桁架、灰色角色和機關重建的部分請程序化處理。用同一批角色做各段換位，固定人物不要跟 Cue 亂跑。若提供多組 LED 拼接圖，請依原生解析度和輸入像素框建立 ledLayouts，核對缺屏與長寬比，描述各組啟用狀態。把推估與衝突寫入 review，跑本機驗證，給我可匯入的完整 JSON、預覽與待確認清單。我會接手細修。
