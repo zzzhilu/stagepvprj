@@ -10,7 +10,7 @@ import { ProjectService } from '@/lib/project-service';
 import { beginStageSession } from '@/lib/stage-project';
 import { useStore } from '@/store/useStore';
 import { ClientPlaylistSidebar } from '@/components/client/ClientPlaylistSidebar';
-import { playGDriveVideo, playR2Video, shareStart } from '@/lib/client-playback';
+import { missingR2Source, playGDriveVideo, playR2Video, shareStart } from '@/lib/client-playback';
 import { AssetLoadingOverlay } from '@/components/ui/AssetLoadingOverlay';
 
 type Load = { key: string; name?: string; error?: string; ready?: boolean; playFirst?: boolean };
@@ -27,6 +27,7 @@ function SharePageContent() {
 
     useEffect(() => {
         const session = beginStageSession(projectId);
+        const request = new AbortController();
         const open = async () => {
             if (!projectId) return setLoad({ key, error: '專案 ID 無效' });
             const data = await ProjectService.loadProject(projectId);
@@ -44,8 +45,19 @@ function SharePageContent() {
             if (video) {
                 try {
                     const options = { cueId, current: session.current };
-                    if ('r2_url' in video) playR2Video(video, options);
-                    else await playGDriveVideo(video, options);
+                    if ('r2_url' in video) {
+                        const missing = await missingR2Source(video.r2_url, request.signal);
+                        if (!session.current()) return;
+                        if (missing && videoId) {
+                            return setLoad({ key, error: '指定的雲端素材已不存在，請聯絡專案管理者更新連結。' });
+                        }
+                        if (missing) {
+                            // Preserve the authored screen and scene. Never recall
+                            // the Cue of a missing automatic first item.
+                            useStore.setState({ activeContentId: base.activeContentId });
+                            if (cueId) useStore.getState().applyCue(cueId);
+                        } else playR2Video(video, options);
+                    } else await playGDriveVideo(video, options);
                 } catch (error) {
                     if (!session.current()) return;
                     console.warn('影片載入失敗，保留專案內容', error);
@@ -62,7 +74,7 @@ function SharePageContent() {
             console.error('Failed to load project:', error);
             setLoad({ key, error: '載入專案失敗' });
         });
-        return session.close;
+        return () => { request.abort(); session.close(); };
     }, [key, projectId, videoId, cueId, playlist]);
 
     if (load?.key !== key) return <AssetLoadingOverlay dataReady={false} projectName="" />;

@@ -38,6 +38,28 @@ export function shareStart(data: ProjectState, projectId: string, playlist: bool
     return { video, playFirst };
 }
 
+// Some old projects still point at removed R2 files. Check just the selected
+// object, never the whole library. An unsupported HEAD or a slow CDN is not
+// evidence that a file is gone — let the browser load it normally.
+export async function missingR2Source(url: string, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted || !/^https:\/\//i.test(url)) return false;
+    const check = new AbortController();
+    const cancel = () => check.abort();
+    signal.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(cancel, 2000);
+    try {
+        const response = await fetch(url, {
+            method: 'HEAD', signal: check.signal, credentials: 'omit', referrerPolicy: 'no-referrer',
+        });
+        return response.status === 404 || response.status === 410;
+    } catch {
+        return false;
+    } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
+    }
+}
+
 export function mediaTexture(video: StageMedia, url: string, original?: ContentTexture): ContentTexture {
     const path = [video.filename, url.split(/[?#]/,1)[0]];
     const gif = path.some(s => /\.gif$/i.test(s));

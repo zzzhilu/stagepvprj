@@ -8,7 +8,8 @@ global.localStorage = {getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
 const {useStore: store,applyTimelineFrame} = require('../src/store/useStore.ts');
 const {restoreStageProject,beginStageSession,observeProjectEdits} = require('../src/lib/stage-project.ts');
 const {mergeFolder,syncGDriveFolder} = require('../src/lib/gdrive-sync.ts');
-const {playR2Video,playGDriveVideo,shareStart} = require('../src/lib/client-playback.ts');
+const {playR2Video,playGDriveVideo,shareStart,missingR2Source} = require('../src/lib/client-playback.ts');
+const {webKitPolling} = require('../src/lib/device.ts');
 const {clientExample} = require('../src/lib/client-example.ts');
 const marker = {id:'m',time:1,cueId:'go'};
 const cue = {id:'go',name:'cue 1',transforms:[],order:1};
@@ -230,6 +231,39 @@ test('a historical unbound Drive record must never replace the cover or request 
     assert.equal(explicit.filename,'cover.png');
     assert.equal(old.driveFileId,undefined);
     assert.equal(shareStart({...d,gdriveVideos:[{id:'x',name:'demo'}]},'p',false,'x',null).video,undefined);
+});
+test('WebKit transport includes mobile, desktop-mode iPad and iOS browsers without changing Chromium',()=>{
+    const apple='AppleWebKit/605.1.15 ';
+    for (const ua of ['iPhone '+apple+'Mobile/15 Safari/604.1','Macintosh '+apple+'Version/18.1 Safari/605.1.15',
+        apple+'CriOS/130.0 Mobile','iPad '+apple+'FxiOS/18.1 Mobile','iPhone '+apple+'EdgiOS/125.0']) assert.equal(webKitPolling(ua),true);
+    for(const ua of ['', 'Gecko/20100101 Firefox/130',apple+'Chrome/132.0 Safari/537.36',apple+'Chromium/129.0',
+        'Android 13 '+apple+'Mobile',apple+'Edg/125.0',apple+'OPR/110.0']) assert.equal(webKitPolling(ua),false);
+});
+test('only an explicit R2 missing response triggers fallback, no video download and no stale probes',async()=>{
+    const old=global.fetch, controller=new AbortController();
+    try {
+        let count=0;
+        for(const status of [200,206,403,404,405,410,500]) {
+            global.fetch=async(url,args)=>{
+                assert.equal(args.method,'HEAD');
+                assert.equal(args.credentials,'omit');
+                assert.equal(args.referrerPolicy,'no-referrer');
+                count++;return {status};
+            };
+            assert.equal(await missingR2Source(clip.r2_url,controller.signal),status===404||status===410);
+        }
+        assert.equal(count,7);
+        assert.equal(await missingR2Source('blob:local',controller.signal),false);
+        global.fetch=async()=>{throw new TypeError('offline');};
+        assert.equal(await missingR2Source(clip.r2_url,controller.signal),false);
+        let cancelled=false;
+        global.fetch=(url,{signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>{cancelled=true;reject(new Error('cancelled'));}));
+        const pending=missingR2Source(clip.r2_url,controller.signal);
+        controller.abort();
+        assert.equal(await pending,false);
+        assert.equal(cancelled,true);
+        assert.equal(await missingR2Source(clip.r2_url,controller.signal),false);
+    } finally {global.fetch=old;}
 });
 test('two independent viewer refreshes agree on new Drive IDs for live follow',()=>{
     const files=[{id:'fresh',name:'new.mp4'}];

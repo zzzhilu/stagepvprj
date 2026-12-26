@@ -1,6 +1,7 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { getStorage } from 'firebase/storage';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore } from 'firebase/firestore';
+import { webKitPolling } from './device';
 
 const firebaseConfig = {
     apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -14,6 +15,10 @@ const firebaseConfig = {
 // Initialize Firebase (SSR safe)
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 const storage = getStorage(app);
-const db = getFirestore(app);
+// Same database, rules and real-time listeners. Only change WebChannel
+// delivery on WebKit. Keep the default transport on other engines and SSR.
+const db = typeof window !== 'undefined' && webKitPolling(window.navigator.userAgent)
+    ? initializeFirestore(app, { experimentalForceLongPolling: true })
+    : getFirestore(app);
 
 export { storage, db };
