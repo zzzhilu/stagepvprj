@@ -11,6 +11,7 @@ import {
     max,
     mix,
     normalWorld,
+    output as linearOutput,
     positionWorld,
     sin,
     step,
@@ -20,6 +21,7 @@ import {
     uv,
     vec2,
     vec3,
+    workingToColorSpace,
 } from 'three/tsl';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildVenue, disposeVenue } from '@/lib/procedural/build';
@@ -59,6 +61,12 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         throw new Error('Retry with a persistent WebGL buffer');
     }
     const canvas = renderer.domElement;
+    // WebGL 2 doesn't require renderable RGBA16F. The default output pass
+    // otherwise leaves an incomplete framebuffer on restricted devices.
+    const gl = gpu ? null : canvas.getContext('webgl2');
+    const directSRGB = gl && !gl.getExtension('EXT_color_buffer_float') &&
+        !gl.getExtension('EXT_color_buffer_half_float');
+    if (directSRGB) renderer.outputColorSpace = T.LinearSRGBColorSpace;
     host.appendChild(canvas);
     const scene = new T.Scene();
     scene.background = new T.Color(0x000000);
@@ -138,7 +146,7 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
     const endProp = prop.material;
     const chassis = new T.Mesh(
         new T.BoxGeometry(),
-        new T.MeshStandardMaterial({ color: 0x16181c, roughness: 0.72 }),
+        new T.MeshStandardNodeMaterial({ color: 0x16181c, roughness: 0.72 }),
     );
     scene.add(chassis);
     const faces = [screen, screen.clone(), screen.clone(), screen.clone()];
@@ -348,6 +356,14 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
         deck: surface(0xffffff, false, true, true),
         prop: surface(0x555866, true, false, true),
     };
+    if (directSRGB) {
+        // Encode the opaque stage at the end of each surface shader. A
+        // linear 8-bit intermediate would erase the faint metal highlights.
+        // Keep the 16-zone lighting data in its original linear space.
+        for (const mat of [screenMat, chassis.material, endProp, base, deck, ...Object.values(round)]) {
+            mat.outputNode = workingToColorSpace(linearOutput, T.SRGBColorSpace);
+        }
+    }
     const sourceMaterials = [screenMat, reduce, deck, round.deck];
     let usingVideo = false;
     if (!gpu) {

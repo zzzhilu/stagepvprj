@@ -1,5 +1,6 @@
 """Local production browser acceptance. Run with a port, output folder and optional profiles.
 STAGE_TEST_BROWSER=webkit uses Playwright WebKit. It is not a physical-device test.
+STAGE_TEST_LIMITED_GL=1 exercises devices without renderable floating point textures.
 """
 from pathlib import Path
 import io
@@ -33,6 +34,15 @@ def test_profile(p,browser,profile):
         device=p.devices['iPad Pro 11' if profile=='tablet' else 'iPhone 13']
         options={key:device[key] for key in ('is_mobile','has_touch','device_scale_factor','user_agent')}
     page=browser.new_page(viewport={'width':width,'height':height}, **options)
+    limited=os.environ.get('STAGE_TEST_LIMITED_GL')=='1'
+    if limited:
+        page.add_init_script("""
+            const allowed=n=>!/^EXT_(color_buffer_(half_)?float|float_blend)$/i.test(n);
+            const p=WebGL2RenderingContext.prototype;
+            const get=p.getExtension,list=p.getSupportedExtensions;
+            p.getExtension=function(n){return allowed(n)?get.call(this,n):null};
+            p.getSupportedExtensions=function(){return list.call(this)?.filter(allowed)??null};
+        """)
     page.set_default_timeout(20000)
     errors=[]
     requests=[]
@@ -63,7 +73,7 @@ def test_profile(p,browser,profile):
         for label in ['場館','舞台配置','場館材質']:
             node=page.get_by_label(label,exact=True)
             assert node.evaluate('e=>{let b=e.getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e}'),(profile,label)
-    force='&gpu=gl' if profile in ('webgl','phone','short') else ''
+    force='&gpu=gl' if limited or profile in ('webgl','phone','short') else ''
     def check_spill(label):
         tap('台板')
         slider=page.get_by_role('slider')
@@ -149,7 +159,16 @@ def test_profile(p,browser,profile):
     expect(layout).to_have_count(0)
     expect(button('正面')).to_have_attribute('aria-pressed','true')
     expect(page.locator('h1 + p')).to_contain_text('3,858')
-    page.wait_for_timeout(550)
+    if limited:
+        lit=shot('tmc-on')
+        tap('熄屏')
+        off=shot('tmc-off')
+        assert changed(lit,off)>.01*lit.width*lit.height,('tmc','no visible LED change',errors)
+        tap('工作燈')
+        work=shot('tmc-work')
+        assert changed(work,off)>.05*work.width*work.height,('tmc','no work light',errors)
+    else:
+        page.wait_for_timeout(550)
     forbidden=[r for r in requests if r.lower().endswith(('.glb','.gltf','.dwg','.xlsx','.pdf','.obj','.fbx','.hdr','.exr'))]
     assert not forbidden,forbidden
     code=[r for r in requests[begin:] if r.lower().endswith(('.js','.css','.wasm'))]
