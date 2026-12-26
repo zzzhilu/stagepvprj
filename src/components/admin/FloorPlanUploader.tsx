@@ -87,6 +87,7 @@ export function FloorPlanUploader() {
                     {/* Preview */}
                     <div className="relative rounded overflow-hidden border border-gray-700">
                         <img
+                            crossOrigin="anonymous"
                             src={floorPlanTextureUrl}
                             alt="Floor Plan"
                             className="w-full h-32 object-cover"
