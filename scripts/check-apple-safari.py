@@ -207,11 +207,17 @@ def simulator(device):
         raise RuntimeError('No compatible iOS Simulator runtime installed')
     runtime,row=max(options,key=lambda v:(v[0],v[1]['name'].startswith(('iPhone 16','iPad Pro','iPhone 17'))))
     trace('Simulator', [runtime.rsplit('.',1)[-1],row['name']])
-    # Start the Simulator UI before safaridriver's short session timeout.
+    # Do not let Simulator.app and simctl concurrently request a device boot.
+    boot=['xcrun','simctl','bootstatus',row['udid']]
+    args=boot if row['state']=='Booted' else boot+['-b']
+    result=subprocess.run(args,timeout=400,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+    if result.returncode!=0:
+        if 'current state: Booted' not in result.stderr:
+            raise RuntimeError('Simulator boot failed: '+result.stderr[:320])
+        subprocess.run(boot,check=True,timeout=400,stdout=subprocess.DEVNULL)
+    # Start the UI before safaridriver's short session timeout.
     subprocess.run(['open','-a','Simulator','--args','-CurrentDeviceUDID',row['udid']],
-                   check=True, timeout=80)
-    subprocess.run(['xcrun','simctl','bootstatus',row['udid'],'-b'],check=True,timeout=400,
-                   stdout=subprocess.DEVNULL)
+                   check=True,timeout=80)
     trace('Simulator booted',row['name'])
     try:
         subprocess.run(['xcrun','simctl','launch',row['udid'],'com.apple.mobilesafari'],
@@ -283,6 +289,7 @@ def scene_pixels(driver):
             raise RuntimeError('Unknown screenshot format')
         x,y,width,height=state['viewport']
         samples=[]
+        center=[]
         warm=cool=0
         for j in range(40):
             t=int((y+height*(j+.5)/40)*abs(h))
@@ -300,9 +307,12 @@ def scene_pixels(driver):
                 if r>140 and r-b>68 and g>44:
                     warm+=1
                 samples.append(max(r,g,b))
+                if 14<=i<50 and 13<=j<27:
+                    center.append(max(r,g,b))
         if samples:
             state.update(visible=[cool,warm],screenTotal=sum(samples),visibleSamples=len(samples),
-                         levels=len(set(samples)))
+                         levels=len(set(samples)),centerLevels=len(set(center)),
+                         centerPeak=max(center,default=0))
             if state.get('readError') or not state.get('total'):
                 state.update(total=sum(samples),peak=max(samples),bright=sum(v>12 for v in samples))
     except Exception as error:
@@ -316,14 +326,17 @@ def sample(driver, path):
         state=driver.js(SAMPLE)
         elapsed=time.monotonic()-first
         if path.startswith('/v2/plot') and state['canvas'] and state.get('webgl') and state['controls']>5:
-            # The placement canvas releases its backbuffer after each frame.
-            # Count this as a controls / WebGL check, not a pixel comparison.
-            time.sleep(4)
-            state=scene_pixels(driver)
+            # The toolbar overlays the WebGL canvas. Look only at the middle
+            # of the orchestra to distinguish a 3D frame from the empty UI.
+            for _ in range(8):
+                time.sleep(2)
+                state=scene_pixels(driver)
+                if state.get('centerLevels',0)>=12 and state.get('centerPeak',0)>=60:
+                    break
             trace('Plot controls',state)
             if state['error'] or state['overflow']:
                 raise RuntimeError('Placement interface error')
-            if state.get('levels',0)<16:
+            if state.get('centerLevels',0)<12 or state.get('centerPeak',0)<60:
                 raise RuntimeError('Could not verify a rendered plot in the screenshot')
             return
         if state.get('webgl') and (state.get('peak',0)>40 or elapsed>5):
@@ -422,6 +435,12 @@ if __name__=='__main__':
             simulator_visual(device_id,opts.draft)
             raise
     try:
+        if opts.platform=='mac':
+            try:
+                driver.call('/url',{'url':'about:blank'})
+                trace('WebGL baseline',driver.js(GL_CONTROL))
+            except Exception as exc:
+                trace('Blank tab unavailable',str(exc)[:125])
         routes=['/v2/client','/v2/plot?ensemble=orchestra']
         if opts.draft:
             routes.append('/v2/design')
