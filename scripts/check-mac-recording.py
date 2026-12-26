@@ -86,15 +86,24 @@ script.textContent=`{
     }
     video?.addEventListener('playing',()=>{
         let n=0;
+        let last=performance.now(),old=0;
+        const startTime=last;
+        result.frames=[];
         function clock(){
-            if(video.currentTime>0){event('first-tick');return}
-            if(++n<180 && !video.paused)requestAnimationFrame(clock)
+            const ms=performance.now(),time=video.currentTime;
+            if(time>0 && !old)event('first-tick');
+            if(result.frames.length<24 && (n<6 || ms-last>=220)){
+                result.frames.push([Math.round(ms-startTime),Math.round(time*1000),Math.round(ms-last)]);
+            }
+            old=time;last=ms;
+            if(++n<1600 && !video.paused)requestAnimationFrame(clock)
         }
         clock();
     },{once:true});
     const start=MediaRecorder.prototype.start;
     MediaRecorder.prototype.start=function(...args){
         result.mime=this.mimeType;
+        result.timeslice=args[0]??null;
         this.addEventListener('error',e=>event(e.error?.name||e.name||'error'));
         this.addEventListener('dataavailable',e=>{result.chunks++;result.bytes+=e.data.size;mark()});
         for(const name of ['start','stop','pause','resume'])this.addEventListener(name,()=>event(name));

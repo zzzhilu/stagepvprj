@@ -5,7 +5,7 @@ import { getTimelineVideo } from '@/components/canvas/VideoManager';
 import { useStore, cancelRigAnimation, applyTimelineFrame } from '@/store/useStore';
 import { stageSessionId } from '@/lib/stage-project';
 import { isAppleWebKit } from '@/lib/device';
-import { releaseWebKitCapture } from '@/lib/webkit-frame';
+import { prepareWebKitCapture, releaseWebKitCapture } from '@/lib/webkit-frame';
 import { connectMovieAudio, type MovieAudio } from '@/lib/recording-audio';
 import { recordingShot, stageCamera, type RecordingHeight } from '@/lib/recording-shot';
 import { recordingFormat, recordingName, recordingSink, type RecordedFile } from '@/lib/recording-file';
@@ -179,8 +179,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
             // Establish the capture surface on the paused opening frame.
             // Attaching a new WebGL stream at play time can clip the start.
             const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
-            track?.requestFrame?.();
-            await delay(200);
+            await prepareWebKitCapture(track, action);
             check();
         }
         if (audio?.track) {
@@ -209,7 +208,10 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
             if (closed || started) return;
             if (document.hidden || !current()) { stop(abort()); return; }
             try {
-                encoder.start(1000);
+                // Small in-memory MP4s do not need periodic flushes. Avoid
+                // fragment boundaries in WebKit's short video-only streams.
+                if (webKit && !options.direct && duration <= 60) encoder.start();
+                else encoder.start(1000);
                 started = true;
                 doc.setAttribute('data-stage-take', 'recording');
             } catch {
@@ -230,7 +232,10 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
                 const watchClock = () => {
                     if (closed || started) return;
                     if (document.hidden || !current()) { stop(abort()); return; }
-                    if (!audio?.track || video.currentTime > 0 || audio.hasSignal()) {
+                    // An initial 20–30 ms clock jump can precede real audio
+                    // by hundreds of ms. Start immediately on a signal, or
+                    // after at most 50 ms of an intentionally quiet opening.
+                    if (!audio?.track || audio.hasSignal() || video.currentTime >= Math.min(.05, duration / 4)) {
                         begin();
                     } else if (performance.now() - startTime > 30000) {
                         sourceFailed();

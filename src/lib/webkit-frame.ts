@@ -1,5 +1,34 @@
 const releasing = new WeakMap<HTMLCanvasElement, number>();
 
+// A resize may be reflected by canvas.width before WebKit has composited
+// the new WebGL surface. Warm it on the paused first frame. Use actual
+// presentation opportunities as well as the minimum settling time, and
+// bound the wait if a tab is hidden or a GPU stalls.
+export function prepareWebKitCapture(track: CanvasCaptureMediaStreamTrack | undefined, signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        const start = performance.now();
+        let frames = 0, raf = 0;
+        const finish = (ready: boolean) => {
+            cancelAnimationFrame(raf);
+            clearTimeout(limit);
+            signal.removeEventListener('abort', cancelled);
+            if (ready || signal.aborted) resolve();
+            else reject(new Error('起始畫面尚未就緒。請保持視窗在前景，或改用 720p 再試。'));
+        };
+        const cancelled = () => finish(false);
+        const limit = window.setTimeout(cancelled, 6000);
+        function frame() {
+            frames++;
+            if (frames >= 3 && performance.now() - start >= 200) finish(true);
+            else raf = requestAnimationFrame(frame);
+        }
+        if (signal.aborted) return cancelled();
+        signal.addEventListener('abort', cancelled, { once: true });
+        try { track?.requestFrame?.(); } catch { /* the 30 fps stream still requests frames */ }
+        raf = requestAnimationFrame(frame);
+    });
+}
+
 // After captureStream stops, WebKit may still be releasing a shared surface.
 // Let the first resize draw through WebGL alone. Do not move those pixels to
 // a second canvas as the browser switches back to the client view.

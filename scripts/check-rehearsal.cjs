@@ -17,7 +17,7 @@ for (const target of ['../src/lib/firebase.ts','../src/components/canvas/VideoMa
 const {driveStreamUrl, restoreDriveSource, resolveGDriveUrl} = require('../src/lib/gdrive-direct.ts');
 const {GET, OPTIONS} = require('../src/app/api/drive/stream/[fileId]/route.ts');
 const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/recording-shot.ts');
-const {syncWebKitFrame, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
+const {syncWebKitFrame, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
 const {livePosition} = require('../src/lib/stage-video.ts');
@@ -229,6 +229,36 @@ test('Safari can choose its MP4 profile without changing Chrome on Mac or the We
         global.MediaRecorder.isTypeSupported = type => type.startsWith('video/webm');
         assert.equal(recordingFormat(true,safari).ext,'webm');
     } finally { global.MediaRecorder = original; global.HTMLCanvasElement = canvas; }
+});
+
+test('WebKit waits for presentation after resize and releases the pending frame on cancellation', async () => {
+    const names = ['requestAnimationFrame','cancelAnimationFrame','performance'];
+    const before = names.map(k=>Object.getOwnPropertyDescriptor(global,k));
+    try {
+        let queued = null, time = 0, requests = 0, started = false;
+        global.performance = {now:()=>time};
+        global.requestAnimationFrame = cb=>{queued=cb;return 42};
+        global.cancelAnimationFrame = id=>{if(id===42)queued=null};
+        const controller = new AbortController();
+        const ready = prepareWebKitCapture({requestFrame(){requests++}},controller.signal)
+            .then(()=>{started=true});
+        time=330;
+        queued();queued();await Promise.resolve();
+        assert.equal(started,false);
+        queued();await ready;
+        assert.equal(requests,1);
+        assert.equal(queued,null);
+        const cancelled = prepareWebKitCapture(undefined,controller.signal);
+        queued();queued();queued();
+        assert.equal(typeof queued,'function');
+        controller.abort();
+        await cancelled;
+        assert.equal(queued,null);
+        await prepareWebKitCapture(undefined,controller.signal);
+        assert.equal(queued,null);
+    } finally {
+        names.forEach((name,i)=>before[i]?Object.defineProperty(global,name,before[i]):delete global[name]);
+    }
 });
 
 test('WebKit avoids a competing 2D copy while recording but repaints a paused frame on exit', async () => {
