@@ -42,6 +42,7 @@ export interface RecordedFile {
     seconds: number;
     hasAudio: boolean;
     early: boolean;
+    slowDrawing?: boolean;
     blob?: Blob;
 }
 

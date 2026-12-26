@@ -6,7 +6,7 @@ import { useStore, cancelRigAnimation, applyTimelineFrame } from '@/store/useSto
 import { stageSessionId } from '@/lib/stage-project';
 import { restorePausedFrame } from '@/lib/stage-video';
 import { isAppleWebKit } from '@/lib/device';
-import { prepareWebKitCapture, releaseWebKitCapture } from '@/lib/webkit-frame';
+import { firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture } from '@/lib/webkit-frame';
 import { connectMovieAudio, type MovieAudio } from '@/lib/recording-audio';
 import { recordingShot, stageCamera, type RecordingHeight } from '@/lib/recording-shot';
 import { recordingFormat, recordingName, recordingSink, type RecordedFile } from '@/lib/recording-file';
@@ -96,6 +96,8 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
     };
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let firstTick: ReturnType<typeof setTimeout> | undefined;
+    let stopWatching: (() => void) | undefined;
+    let slowDrawing = false;
     function suspend() {
         if (!started || closed) return;
         if (recorder?.state === 'recording') recorder.pause();
@@ -180,7 +182,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
             // Establish the capture surface on the paused opening frame.
             // Attaching a new WebGL stream at play time can clip the start.
             const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
-            await prepareWebKitCapture(track, action);
+            slowDrawing = await prepareWebKitCapture(track, action);
             check();
         }
         if (audio?.track) {
@@ -207,6 +209,8 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         const encoder = recorder;
         const begin = () => {
             if (closed || started) return;
+            stopWatching?.();
+            clearTimeout(firstTick);
             if (document.hidden || !current()) { stop(abort()); return; }
             try {
                 // Small in-memory MP4s do not need periodic flushes. Avoid
@@ -230,13 +234,15 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
                 // the audio graph is warming up. Use the media clock, never
                 // a fixed trim: a clip may intentionally open in silence.
                 const startTime = performance.now();
+                if (audio?.track) stopWatching = firstMovingPicture(video, begin);
                 const watchClock = () => {
                     if (closed || started) return;
                     if (document.hidden || !current()) { stop(abort()); return; }
-                    // An initial 20–30 ms clock jump can precede real audio
-                    // by hundreds of ms. Start immediately on a signal, or
-                    // after at most 50 ms of an intentionally quiet opening.
-                    if (!audio?.track || audio.hasSignal() || video.currentTime >= Math.min(.05, duration / 4)) {
+                    // On some Macs currentTime first jumps ahead of both the
+                    // audio graph and the displayed picture. Prefer whichever
+                    // arrives first. Bound the fallback for slow/silent clips.
+                    const fallback = Math.min(stopWatching ? .12 : .05, duration / 4);
+                    if (!audio?.track || audio.hasSignal() || video.currentTime >= fallback) {
                         begin();
                     } else if (performance.now() - startTime > 30000) {
                         sourceFailed();
@@ -263,11 +269,12 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         document.title = '儲存錄影 · StagePV';
         const result = await file.commit(mime);
         sink = undefined;
-        return { ...result, hasAudio: audio?.hasSignal() ?? false, early, seconds };
+        return { ...result, hasAudio: audio?.hasSignal() ?? false, early, seconds, slowDrawing };
     } finally {
         events.abort();
         clearTimeout(timeout);
         clearTimeout(firstTick);
+        stopWatching?.();
         stopOnRoute();
         if (recorder && recorder.state !== 'inactive') recorder.stop();
         stream?.getTracks().forEach(track => track.stop());

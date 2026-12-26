@@ -72,7 +72,9 @@ export default function RecordingDialog({ getCanvas, onDismiss }: {
                     ? (file.size/1e6).toFixed(1) + ' MB' : Math.ceil(file.size/1000) + ' KB'}</p>
                 <p className={css.help}>{file.hasAudio ? '已加入影片音軌。' : silent ? '這次輸出只有畫面。' : '未偵測到原音，請確認來源音軌。'}
                     {file.blob ? '已送出下載。如果瀏覽器沒有開始下載，請按下方按鈕。' : '已寫入選定的檔案。'}</p>
-                {webKit && <p className={css.warning}>請用播放器核對成品的片長與聲音。若有落差，可改用桌面 Chrome 或 Edge 錄製。</p>}
+                {webKit && <p className={css.warning}>{file.slowDrawing
+                    ? '準備時畫面更新很慢，成品可能跳格。請檢查動作是否流暢，並將視窗移到最前方或改用桌面 Chrome、Edge 重錄。'
+                    : '請用播放器核對成品的片長與聲音。若有落差，可改用桌面 Chrome 或 Edge 錄製。'}</p>}
                 <footer>
                     {file.blob && <button type="button" onClick={() => downloadRecording(file)}>再次下載</button>}
                     <button type="button" className={css.primary} onClick={onDismiss}>完成</button>

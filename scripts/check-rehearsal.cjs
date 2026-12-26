@@ -17,7 +17,7 @@ for (const target of ['../src/lib/firebase.ts','../src/components/canvas/VideoMa
 const {driveStreamUrl, restoreDriveSource, resolveGDriveUrl} = require('../src/lib/gdrive-direct.ts');
 const {GET, OPTIONS} = require('../src/app/api/drive/stream/[fileId]/route.ts');
 const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/recording-shot.ts');
-const {syncWebKitFrame, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
+const {syncWebKitFrame, firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
 const {livePosition, restorePausedFrame, consumePausedFrame} = require('../src/lib/stage-video.ts');
@@ -290,6 +290,28 @@ test('Safari can choose its MP4 profile without changing Chrome on Mac or the We
     } finally { global.MediaRecorder = original; global.HTMLCanvasElement = canvas; }
 });
 
+test('WebKit ignores a paused frame-zero echo and cancels its one-shot movie observer', () => {
+    let pending, id=0, seen=0;
+    const source = {
+        requestVideoFrameCallback(cb){ pending=cb; return ++id; },
+        cancelVideoFrameCallback(n){ assert.equal(n,id);pending=null; },
+    };
+    const first=()=>{seen++};
+    assert.equal(firstMovingPicture({},first),undefined);
+    const release=firstMovingPicture(source,first);
+    pending(0,{mediaTime:0});
+    assert.equal(seen,0);
+    pending(40,{mediaTime:.04});
+    assert.equal(seen,1);
+    release();
+    const cancel=firstMovingPicture(source,first);
+    const old=pending;
+    cancel();cancel();
+    assert.equal(pending,null);
+    old(80,{mediaTime:.08});
+    assert.equal(seen,1);
+});
+
 test('WebKit waits for presentation after resize and releases the pending frame on cancellation', async () => {
     const names = ['requestAnimationFrame','cancelAnimationFrame','performance'];
     const before = names.map(k=>Object.getOwnPropertyDescriptor(global,k));
@@ -300,13 +322,16 @@ test('WebKit waits for presentation after resize and releases the pending frame 
         global.cancelAnimationFrame = id=>{if(id===42)queued=null};
         const controller = new AbortController();
         const ready = prepareWebKitCapture({requestFrame(){requests++}},controller.signal)
-            .then(()=>{started=true});
+            .then(slow=>{started=true;assert.equal(slow,false)});
         time=330;
         queued();queued();await Promise.resolve();
         assert.equal(started,false);
         queued();await ready;
         assert.equal(requests,1);
         assert.equal(queued,null);
+        const limited = prepareWebKitCapture(undefined,controller.signal);
+        for(let i=0;i<3;i++){time+=997;queued()}
+        assert.equal(await limited,true);
         const cancelled = prepareWebKitCapture(undefined,controller.signal);
         queued();queued();queued();
         assert.equal(typeof queued,'function');

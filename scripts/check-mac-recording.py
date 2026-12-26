@@ -66,7 +66,7 @@ const script=document.createElement('script');
 script.textContent=`{
     const c=document.querySelector('canvas[data-engine]'),root=document.documentElement;
     const now=performance.now(),video=document.querySelector('video');
-    const result={chunks:0,bytes:0,events:[]};
+    const result={chunks:0,bytes:0,events:[],focused:document.hasFocus(),visible:!document.hidden};
     function mark(){root.dataset.capture=JSON.stringify(result)}
     function event(name){
         if(result.events.length<32)result.events.push([name,Math.round(performance.now()-now),
@@ -89,6 +89,13 @@ script.textContent=`{
         let last=performance.now(),old=0;
         const startTime=last;
         result.frames=[];
+        result.pictures=[];
+        const picture=(now,frame)=>{
+            result.pictures.push([Math.round(now-startTime),Math.round(frame.mediaTime*1000),
+                Math.round(video.currentTime*1000)]);
+            if(result.pictures.length<6 && !video.paused)video.requestVideoFrameCallback(picture);
+        };
+        video.requestVideoFrameCallback?.(picture);
         function clock(){
             const ms=performance.now(),time=video.currentTime;
             if(time>0 && !old)event('first-tick');
@@ -158,6 +165,10 @@ def check_local_file(driver, trace, tone):
     if (result['resolution']!=[1280,720] or abs(result['duration']-10)>.5
             or min(result['first'][0],result['later'][1],result['later'][2])<30):
         raise RuntimeError('AVFoundation did not decode the expected bars and timing')
+    timing=result['frames']
+    if (not timing['complete'] or timing['maxGap'] > .5 or sum(timing['counts']) < 50
+            or abs(timing['firstGreen']-5) > .35):
+        raise RuntimeError('Recorded picture stalled or did not switch near 5 seconds')
     if tone and (result['tracks']!=1 or not 612<result['frequency']<628 or result['loud']<9
                  or result['toneWindows']<36 or result['maxGap']>.25):
         raise RuntimeError('Incomplete or incorrect 620 Hz signal in the recorded file')
@@ -197,7 +208,8 @@ def film(driver, trace, tone=False):
         recovered=driver.js("""
             const state={recording:!!document.documentElement.dataset.stageTake,
                 controls:!!document.querySelector('button[aria-label="錄製舞台"]'),
-                audio:document.querySelector('dialog[open]')?.innerText.includes('已加入影片音軌')};
+                audio:document.querySelector('dialog[open]')?.innerText.includes('已加入影片音軌'),
+                slow:document.querySelector('dialog[open]')?.innerText.includes('成品可能跳格')};
         """+COLORS)
         trace('Movie restored',recovered)
         check_local_file(driver,trace,tone)

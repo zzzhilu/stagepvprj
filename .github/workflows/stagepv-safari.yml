@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   mac-recording:
-    if: github.event.before == '9a8bcc73f767d4ede8ac4a92c07d65e574364393' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == '0bc1d04aa563dcdf337c76fce5ce28d8c2047406' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
@@ -37,4 +37,4 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 2 -fsS -o /dev/null http://127.0.0.1:4321/safari-check.html
-          python3 -u scripts/check-mac-recording.py
+          caffeinate -diu python3 -u scripts/check-mac-recording.py

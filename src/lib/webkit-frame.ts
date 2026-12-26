@@ -5,21 +5,24 @@ const releasing = new WeakMap<HTMLCanvasElement, number>();
 // presentation opportunities as well as the minimum settling time, and
 // bound the wait if a tab is hidden or a GPU stalls.
 export function prepareWebKitCapture(track: CanvasCaptureMediaStreamTrack | undefined, signal: AbortSignal) {
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<boolean>((resolve, reject) => {
         const start = performance.now();
-        let frames = 0, raf = 0;
+        let frames = 0, raf = 0, last = start, stalled = 0;
         const finish = (ready: boolean) => {
             cancelAnimationFrame(raf);
             clearTimeout(limit);
             signal.removeEventListener('abort', cancelled);
-            if (ready || signal.aborted) resolve();
+            if (ready || signal.aborted) resolve(stalled >= 2);
             else reject(new Error('起始畫面尚未就緒。請保持視窗在前景，或改用 720p 再試。'));
         };
         const cancelled = () => finish(false);
         const limit = window.setTimeout(cancelled, 6000);
         function frame() {
             frames++;
-            if (frames >= 3 && performance.now() - start >= 200) finish(true);
+            const now = performance.now();
+            if (now - last > 400) stalled++;
+            last = now;
+            if (frames >= 3 && now - start >= 200) finish(true);
             else raf = requestAnimationFrame(frame);
         }
         if (signal.aborted) return cancelled();
@@ -27,6 +30,26 @@ export function prepareWebKitCapture(track: CanvasCaptureMediaStreamTrack | unde
         try { track?.requestFrame?.(); } catch { /* the 30 fps stream still requests frames */ }
         raf = requestAnimationFrame(frame);
     });
+}
+
+// A paused preview can still deliver a callback for frame zero. Look
+// for a decoded picture after it, and stop observing as soon as the
+// encoder starts. This is only armed for desktop WebKit with audio.
+export function firstMovingPicture(video: HTMLVideoElement, seen: () => void) {
+    if (typeof video.requestVideoFrameCallback !== 'function') return;
+    let request: number | undefined;
+    const next: VideoFrameRequestCallback = (_, frame) => {
+        if (request === undefined) return;
+        if (frame.mediaTime > 0) {
+            request = undefined;
+            seen();
+        } else request = video.requestVideoFrameCallback(next);
+    };
+    request = video.requestVideoFrameCallback(next);
+    return () => {
+        if (request !== undefined) video.cancelVideoFrameCallback?.(request);
+        request = undefined;
+    };
 }
 
 // After captureStream stops, WebKit may still be releasing a shared surface.
