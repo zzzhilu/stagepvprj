@@ -90,6 +90,16 @@ script.textContent=`{
         const startTime=last;
         result.frames=[];
         result.pictures=[];
+        result.timer={ticks:0,late:0,maxGap:0};
+        let lastTimer=last;
+        const poll=setInterval(()=>{
+            const now=performance.now(),gap=Math.round(now-lastTimer);
+            if(gap>125)result.timer.late++;
+            result.timer.ticks++;
+            result.timer.maxGap=Math.max(gap,result.timer.maxGap);
+            lastTimer=now;
+            if(video.paused||video.ended||now-startTime>12500)clearInterval(poll);
+        },1000/30);
         const picture=(now,frame)=>{
             result.pictures.push([Math.round(now-startTime),Math.round(frame.mediaTime*1000),
                 Math.round(video.currentTime*1000)]);

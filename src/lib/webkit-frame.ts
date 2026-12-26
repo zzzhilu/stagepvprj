@@ -1,5 +1,39 @@
 const releasing = new WeakMap<HTMLCanvasElement, number>();
 
+// A visible WebKit window can get one animation callback per second while
+// media and timers still run normally. Only in that case, ask the same R3F
+// root to draw at the recording cadence. Never catch up a backlog of frames.
+export function driveWebKitCapture(invalidate: () => void, draw: (timestamp: number) => void) {
+    let frame: number | undefined;
+    let last = performance.now(), previous = last;
+    let fallback = false;
+    function presented() {
+        frame = undefined;
+        const now = performance.now();
+        if (now - last < 120) fallback = false;
+        last = now;
+    }
+    const timer = window.setInterval(() => {
+        const now = performance.now();
+        const blocked = now - previous > 125;
+        previous = now;
+        if (document.hidden || blocked) {
+            // A busy main thread or a background tab must not start more work.
+            fallback = false;
+            last = now;
+            if (document.hidden) return;
+        }
+        if (frame === undefined) frame = requestAnimationFrame(presented);
+        if (now - last > 250) fallback = true;
+        if (fallback && now - last > 25) draw(now);
+        else invalidate();
+    }, 1000 / 30);
+    return () => {
+        window.clearInterval(timer);
+        if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+}
+
 // A resize may be reflected by canvas.width before WebKit has composited
 // the new WebGL surface. Warm it on the paused first frame. Use actual
 // presentation opportunities as well as the minimum settling time, and
