@@ -37,12 +37,15 @@ function playCurrent(video: HTMLVideoElement) {
     });
 }
 
-// Keep play() inside the user's click on WebKit. The effect below still
-// handles Cue playback, source changes and delayed metadata.
-export function startInlinePlayback() {
-    if (!isAppleWebKit(navigator.userAgent)) return;
-    const video = owner?.video;
-    if (video && video.src) playCurrent(video);
+// Keep play() in the user's gesture on WebKit. Pause before the next
+// slider event on every browser, so a pending effect can't advance a seek.
+export function setPlaybackFromControl(playing: boolean) {
+    useStore.getState().setVideoPlaying(playing);
+    const state = useStore.getState();
+    if (!owner || owner.id !== state.activeContentId || state.cameraStreamActive ||
+        owner.video !== globalVideoElement || state.videoPlaying !== playing) return;
+    if (!playing) owner.video.pause();
+    else if (owner.video.src && isAppleWebKit(navigator.userAgent)) playCurrent(owner.video);
 }
 
 // Check if URL is HLS stream

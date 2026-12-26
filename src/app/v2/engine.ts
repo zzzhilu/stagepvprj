@@ -252,6 +252,9 @@ export async function start(host: HTMLElement, signal: AbortSignal, forceWebGL =
             Math.min(devicePixelRatio, mobile ? 1.5 : 2, Math.sqrt((mobile ? 1800000 : 4100000) / (w * h))),
         );
         renderer.setSize(w, h);
+        // WebGLRenderer rounds its viewport on resize but floors the drawing
+        // buffer. Match the viewport restored after the LED sampling pass.
+        if ('isWebGLRenderer' in renderer) renderer.setRenderTarget(null);
         request();
     }
     function visibility() {

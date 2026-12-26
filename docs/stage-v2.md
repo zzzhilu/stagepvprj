@@ -81,9 +81,11 @@
 
 ## 渲染設計及限制
 
-快速預覽動態載入 Three WebGPURenderer 與 TSL，啟動失敗可回到 WebGL 2。按畫布面積限制背板像素，靜態圖片或暫停時按需繪製，支援的瀏覽器依影片回呼更新。完整編輯器保留 R3F WebGL、後製、鏡面、環境反射和現有材質。兩條路徑共用場館資料。快速預覽以單面或四面屏和簡化光照展示效果，與完整編輯器有視覺差異。
+快速預覽依瀏覽器能力載入繪圖模組，優先使用 WebGPU。WebKit 需要 WebGL 2 時，直接載入與客戶頁相同的 Three WebGLRenderer，跳過 WebGPU 輸出緩衝區。其他環境保留 Three WebGPURenderer 與 TSL 的 WebGL 備援。兩個模組共用攝影機、場館資料、材質貼圖、座席細節切換、播放控制與媒體來源。調整光影時要在兩個模組比對開屏、熄屏、反射及四面屏交界。
 
-快速預覽每次有新素材幀時，以 16 × 1 的 RGBA8 緩衝區估算橫向分區光。每區沿高度取 16 個交錯樣本，在 GPU 上以線性光平均並用平方根編碼保留暗部，單面屏的接收面讀取一次結果，四面屏混合鄰近兩面的光。熄屏或溢光為 0 時跳過更新。WebGL 2 會為圖片與影片分別編譯色彩轉換，避免圖片換成影片後灰階變亮。靜止前按需多提交一幀。WebGL 2 的座椅實例更新可多提交兩幀，讓 WebKit 顯示最新畫面後停止重繪。
+畫布面積限制背板像素，靜態圖片或暫停時按需繪製，支援的瀏覽器依影片回呼更新。完整編輯器保留 R3F WebGL、後製、鏡面、環境反射和現有材質。快速預覽以單面或四面屏和簡化光照展示效果，與完整編輯器有視覺差異。
+
+快速預覽每次有新素材幀時，以 16 × 1 的 RGBA8 緩衝區估算橫向分區光。每區沿高度取 16 個交錯樣本，在 GPU 上以線性光平均並用平方根編碼保留暗部，單面屏的接收面讀取一次結果，四面屏混合鄰近兩面的光。熄屏或溢光為 0 時跳過更新。WebGL 2 會依圖片與影片選用對應的色彩轉換，避免切換後灰階變亮。靜止前按需多提交一幀。WebGL 2 的座椅實例更新可多提交兩幀，讓 WebKit 顯示最新畫面後停止重繪。
 
 完整編輯器的分區光使用每個畫布獨立的 9 × 5 線性光貼圖。每幀最多處理前五個可用 LED 物件，足以涵蓋正面對開雙屏和另外三面。前八欄分別以 32 次取樣估計區域顏色，第九欄計算遠距離用的平均色。每個變動來源只繪製一列，接收面每個光源的顏色取樣從三次降為兩次。沒有啟用受光的表面、沒有來源或強度為零時跳過。原 LED 顯示數不受上限影響。光照依局部長軸、面積、世界位置、表面法線和距離估算，未計算遮擋陰影或多次反彈。複雜弧形屏、任意 UV 展開與多屏混合可能和現場有落差。開關只影響分區光，原有燈光、環境反射及完美模式全域溢光仍可照亮物件。
 
@@ -114,7 +116,10 @@
 - `python scripts/check-source-spill.py 3000` 另需 PyAV。測試頂端窄色帶、影片灰卡、換源及溢光。原生 WebKit 測試環境若無法解碼本機 H.264，會驗證錯誤訊息和舊訊號保留。
 - `python -B scripts/check-client-rigs.py 3000` 用六組桌機及觸控尺寸操作原版工具列、機關、視角、Cue、測量、紙片小人、雙屏排列和完美模式。測試資料來自 `/v2/client`。支援 `STAGE_TEST_BROWSER=webkit`。
 - `python -B scripts/check-image-feeds.py 3000` 用同一個 GIF 測試兩個區域的顏色、原生和備援解碼、單次請求、靜態 PNG 和紗幕正反面。支援 `STAGE_TEST_BROWSER=webkit`。
-- `python -B scripts/check-video-rigs.py 3000` 需要 FFmpeg。用合成的無聲影片檢查首格、主畫布繪製次數、跳時、暫停、倒轉、機關補間與橫直向播放列。設定 `STAGE_LEGACY_VIDEO=1` 重跑沒有影格回呼的情況。
+- `python -B scripts/check-video-rigs.py 3000` 用 FFmpeg 生成無聲影片。測試首格、主畫布繪製次數、跳時、暫停、倒轉、機關補間與橫直向播放列。暫停後立刻拖曳到第 5 秒，升降台應停在 1 公尺。設定 `STAGE_LEGACY_VIDEO=1` 重跑沒有影格回呼的情況。
+- 設定 `STAGE_TEST_BROWSER=webkit` 與 `STAGE_TEST_LIMITED_GL=1` 後跑 `python -B scripts/check-taipei-venues.py 3000 results phone`，在不提供浮點色彩擴充的環境確認北流與雙蛋的亮暗差異、鏡位、座席、受光和場館切換。Playwright WebKit 僅供相容性測試。
+- Apple 裝置開啟 [裝置檢查](https://stagepv.toolbox.zzzhi.art/safari-check.html)，完成 5 項自檢後，確認藍橘色 LED 真的顯示在螢幕上。另開北流快速預覽，手動測試熄屏與工作燈。自檢不會上傳結果，也不會替指定專案測試影音權限。
+- 在已啟用 Safari 遠端自動化的 Mac 上，用 `python3 -B scripts/check-apple-safari.py iPhone --draft --extended` 測正式網域公開範例。換成 `iPad` 可測平板模擬器，換成 `mac` 測桌面 Safari。只以匿名範例檢查合成畫面、Cue、試排與燈光。記錄時區分實體裝置、模擬器和虛擬機，勿把虛擬機結果當作實機保證。
 - 另以 `npm run dev -- -H 127.0.0.1 -p 3001` 啟動開發伺服器，依序跑 `python -B scripts/check-editor-rigs.py 3001`、`python -B scripts/check-client-edit.py 3001` 和 `python -B scripts/check-capture.py 3001`。測試會暫時建立本機專用測試頁，完成時移除。第二項以測試帳密與記憶體內的儲存替身驗收客戶編輯。第三項需要 FFmpeg，使用合成串流與模擬剪貼簿，不讀取裝置鏡頭或螢幕。
 - 在 /v2 分別測 WebGPU 和強制 WebGL 2，切換三個場館、五個視角、三組材質、圖片、暫停影片首幀、播放、重設、溢光歸零與道具開關。用 iPhone Safari、iPad Safari、macOS Safari 及 Windows Chrome 實機重跑，另驗證休眠恢復、觸控、發熱與長時間播放。
 - 此版本未新增離線序列輸出或啟動整批渲染。

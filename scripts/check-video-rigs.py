@@ -100,6 +100,18 @@ with sync_playwright() as p:
             assert paints<=decoded+5, (paints,decoded)
         clock.fill('5')
         expect(lift).to_have_value('1')
+        # Pause and immediately scrub. A delayed media pause can otherwise
+        # advance a 5 s seek to 5.016 s and round the lift to 1.05 m.
+        for _ in range(4):
+            clock.fill('1')
+            expect(lift).to_have_value('0')
+            button('播放影片').click()
+            page.wait_for_timeout(140)
+            button('暫停影片').click()
+            clock.fill('5')
+            page.wait_for_timeout(300)
+            expect(lift).to_have_value('1')
+            expect(clock).to_have_value('5')
         clock.fill('7')
         expect(lift).to_have_value('2')
         after=shot('seek')

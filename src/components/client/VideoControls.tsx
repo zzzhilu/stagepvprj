@@ -2,7 +2,7 @@
 
 import { useStore } from '@/store/useStore';
 import { firstTimeline } from '@/lib/stage-timeline';
-import { globalVideoElement, getTimelineVideo, startInlinePlayback } from '../canvas/VideoManager';
+import { globalVideoElement, getTimelineVideo, setPlaybackFromControl } from '../canvas/VideoManager';
 import { currentVideoTexture, subscribeVideo } from '@/lib/stage-video';
 import { useRef, useEffect, useCallback, useState, useSyncExternalStore } from 'react';
 import { useRecorder, downloadRecording } from '@/hooks/useRecorder';
@@ -275,8 +275,7 @@ export function VideoControls() {
             }
         } else {
             // Normal play/pause
-            setVideoPlaying(!videoPlaying);
-            if (!videoPlaying) startInlinePlayback();
+            setPlaybackFromControl(!videoPlaying);
         }
     }, [isRecording, videoPlaying, stopRecording, setVideoPlaying]);
 
@@ -315,6 +314,7 @@ export function VideoControls() {
         const video = getTimelineVideo(activeContent.id, activeContent.file_path);
         if (!video || video.readyState < 1 || !Number.isFinite(video.duration)) return;
         const time = Math.min(video.duration, Math.max(0, seconds));
+        if (!useStore.getState().videoPlaying && !video.paused) video.pause();
         // Publish the scrub immediately. Otherwise React restores the old,
         // rounded range value and a trailing change event seeks backwards.
         useStore.getState().setVideoCurrentTime(time);
