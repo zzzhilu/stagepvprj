@@ -212,6 +212,10 @@ export function VideoControls() {
 
     // Seek from collapsed bar click
     const handleCollapsedSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+        // While following, the thin line is the only visible way to reach
+        // local volume. Only an intentional seek on the expanded slider
+        // should switch the viewer to independent playback.
+        if (useStore.getState().liveRole === 'following') return;
         const rect = e.currentTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const ratio = clickX / rect.width;

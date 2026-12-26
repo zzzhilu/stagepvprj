@@ -8,20 +8,36 @@ export function captureWebKitMirror(canvas: HTMLCanvasElement, signal: AbortSign
     const mirror = document.createElement('canvas');
     mirror.width = canvas.width;
     mirror.height = canvas.height;
-    const context = mirror.getContext('2d', { alpha: false });
-    if (!context || signal.aborted) return;
-    context.drawImage(canvas, 0, 0);
+    if (signal.aborted) return;
+    const gl = canvas.getContext('webgl2');
+    const context = mirror.getContext('2d', { alpha: false, willReadFrequently: true });
+    if (!gl || !context || gl.isContextLost()) return;
+    const { width, height } = mirror;
+    // A direct drawImage of this surface can wait for WebKit's next display
+    // update. Read the preserved stage instead, without touching GL state.
+    // Reuse the row views and copy from bottom-left to top-left exactly once.
+    const pixels = context.createImageData(width, height);
+    const bytes = new Uint8Array(width * height * 4);
+    const step = width * 4;
+    const rows = Array.from({ length: height }, (_, y) =>
+        bytes.subarray((height - 1 - y) * step, (height - y) * step));
+    const copy = () => {
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+        for (let y = 0; y < height; y++) pixels.data.set(rows[y], y * step);
+        context.putImageData(pixels, 0, 0);
+    };
+    copy();
     const stream = mirror.captureStream(30);
     const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
     if (!track) return;
     const timer = window.setInterval(() => {
         if (document.hidden || signal.aborted) return;
-        if (!canvas.isConnected || canvas.width !== mirror.width || canvas.height !== mirror.height) {
+        if (!canvas.isConnected || gl.isContextLost() || canvas.width !== mirror.width || canvas.height !== mirror.height) {
             failed();
             return;
         }
         try {
-            context.drawImage(canvas, 0, 0);
+            copy();
             track.requestFrame?.();
         } catch {
             failed();

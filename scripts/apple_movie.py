@@ -142,6 +142,22 @@ def check_movie(driver, host, trace, tone=False):
         if state['canvas'] and state['duration'] and 9.88<state['duration']<10.12:
             break
     trace('Movie ready',state)
+    # Observe only the two-colour fixture. A UI clock can advance before the
+    # decoder has committed a new frame, particularly after a paused seek.
+    driver.js("""
+        const v=document.querySelector('video');
+        if(!v)return;
+        const start=performance.now(),events=[];
+        document.documentElement.dataset.fixtureEvents='[]';
+        for(const type of ['seeking','seeked','playing','waiting','pause','stalled','error']){
+            v.addEventListener(type,()=>{
+                if(events.length>=36)return;
+                events.push([type,Math.round(performance.now()-start),Math.round(v.currentTime*1000),
+                    v.readyState,v.seeking,v.paused]);
+                document.documentElement.dataset.fixtureEvents=JSON.stringify(events);
+            });
+        }
+    """)
     if not state['canvas'] or not state['duration']:
         raise RuntimeError('Movie metadata or scene not ready')
     driver.js("""document.querySelector('[title="展開機關面板"]')?.click()""")
@@ -183,6 +199,7 @@ def check_movie(driver, host, trace, tone=False):
             errors.append('pause')
     seek(0)
     sample('rewind',0,0,'red')
+    trace('Movie events',driver.js("return JSON.parse(document.documentElement.dataset.fixtureEvents||'[]')"))
     if errors:
         trace('Movie diagnostic',driver.js("""
             const b=document.querySelector('button[aria-label="播放影片"]');
@@ -221,6 +238,17 @@ def independent_movie(driver,host,trace):
     """)
     time.sleep(3)
     trace('Movie independent',driver.js(query))
+    # Repeat the stage's sequence on a plain native player without WebGL.
+    # This control never changes the outcome of the failed stage test.
+    if not driver.js("const v=document.querySelector('video');v.pause();return v.readyState>=2"):
+        return
+    for target in (5,7,1,3.6):
+        driver.js("document.querySelector('video').currentTime="+str(target))
+        time.sleep(1.25)
+        trace('Movie reference',driver.js(query))
+    driver.js("document.querySelector('video').play().catch(()=>{})")
+    time.sleep(2)
+    trace('Movie reference',driver.js(query))
 
 
 def check_recording(driver, host, trace, tone=False, defer_playback=False):

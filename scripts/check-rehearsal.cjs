@@ -332,12 +332,20 @@ test('A stalled Safari capture can copy the final stage without rescaling, leaki
     const before = names.map(k=>Object.getOwnPropertyDescriptor(global,k));
     try {
         let tick=null,stops=0,shots=0,frames=0,errors=0;
-        const canvas={width:1920,height:1080,isConnected:true};
+        const gl={RGBA:10,UNSIGNED_BYTE:20,isContextLost:()=>false,
+            readPixels(x,y,w,h,a,b,bytes){
+                assert.deepEqual([x,y,w,h,a,b],[0,0,2,3,10,20]);
+                bytes.set([1,2,3,4,5,6,7,8, 9,10,11,12,13,14,15,16, 17,18,19,20,21,22,23,24]);
+            }};
+        const canvas={width:2,height:3,isConnected:true,getContext(type){assert.equal(type,'webgl2');return gl}};
         const stream={getVideoTracks:()=>[{requestFrame:()=>shots++,stop:()=>stops++}]};
         const mirror={
-            getContext(type){assert.equal(type,'2d');return {drawImage(el,x,y){
-                assert.equal(el,canvas);assert.equal(x+y,0);
-                assert.equal(mirror.width,canvas.width);assert.equal(mirror.height,canvas.height);frames++;
+            getContext(type){assert.equal(type,'2d');return {
+                createImageData(w,h){assert.equal(w*h,6);return {data:new Uint8ClampedArray(w*h*4)}},
+                putImageData(pixels,x,y){
+                    assert.equal(x+y,0);
+                    assert.deepEqual([...pixels.data],[17,18,19,20,21,22,23,24, 9,10,11,12,13,14,15,16, 1,2,3,4,5,6,7,8]);
+                    assert.equal(mirror.width,canvas.width);assert.equal(mirror.height,canvas.height);frames++;
             }}},
             captureStream(fps){assert.equal(fps,30);return stream},
         };
@@ -355,7 +363,7 @@ test('A stalled Safari capture can copy the final stage without rescaling, leaki
         job.abort();
         assert.equal(tick,null);assert.equal(stops,1);
         assert.equal(mirror.width,1);assert.equal(mirror.height,1);
-        assert.equal(canvas.width,1280);assert.equal(canvas.height,1080);
+        assert.equal(canvas.width,1280);assert.equal(canvas.height,3);
         const aborted=captureWebKitMirror(canvas,job.signal,()=>errors++);
         assert.equal(aborted,undefined);assert.equal(tick,null);
     } finally {

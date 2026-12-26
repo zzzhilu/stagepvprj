@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   mac-recording:
-    if: github.event.before == '66d1571e52a8286148fa46c5b9e40ac1582193d8' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == '188cd00092a11ed941f30d8e1097a5de64ea5592' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
@@ -38,3 +38,36 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 2 -fsS -o /dev/null http://127.0.0.1:4321/safari-check.html
           caffeinate -diu python3 -u scripts/check-mac-recording.py
+  mobile-preview:
+    if: github.event.before == '188cd00092a11ed941f30d8e1097a5de64ea5592' && github.repository == 'zzzhilu/stagepvprj'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: iPhone, host: macos-15 }
+          - { platform: iPad, host: macos-26 }
+          - { platform: iPad, host: macos-15 }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 34
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the public code without production credentials
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-rigs.mp4","xb").write(movie_bytes())'
+      - name: Verify first frame, paused seeks, lift cues and public scenes on mobile Safari
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          sudo safaridriver --enable
+          safaridriver --version
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 4321 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 2 -fsS -o /dev/null http://127.0.0.1:4321/safari-check.html
+          caffeinate -diu python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --movie --local --published --draft --extended
