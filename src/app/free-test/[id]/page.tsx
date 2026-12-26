@@ -148,7 +148,7 @@ function ProjectEditorContent() {
             <div data-ui-element><ClientControls /></div>
 
             {/* Video Controls */}
-            <div data-ui-element><VideoControls /></div>
+            <div data-ui-element><VideoControls projectId={projectId} /></div>
 
             {/* Bottom Left Panel - Views & Cues */}
             <BottomLeftPanel defaultCollapsed={false} />

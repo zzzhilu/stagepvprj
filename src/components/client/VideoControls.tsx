@@ -7,7 +7,9 @@ import { currentVideoTexture, subscribeVideo } from '@/lib/stage-video';
 import { useRef, useEffect, useCallback, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { isMobileDevice } from '@/lib/device';
+import { feedbackFile } from '@/lib/feedback-ui';
 
+const FeedbackGate = dynamic(() => import('./feedback/FeedbackGate'), { ssr: false });
 const RecordingDialog = dynamic(() => import('./RecordingDialog'), { ssr: false });
 const subscribeDevice = () => () => {};
 const desktop = () => !isMobileDevice();
@@ -19,7 +21,7 @@ export function setCanvasRef(canvas: HTMLCanvasElement | null) {
     canvasRef = canvas;
 }
 
-export function VideoControls() {
+export function VideoControls({ projectId }: { projectId?: string }) {
     const contentTextures = useStore((state) => state.contentTextures);
     const activeContentId = useStore((state) => state.activeContentId);
     const videoPlaying = useStore((state) => state.videoPlaying);
@@ -44,7 +46,9 @@ export function VideoControls() {
     const onDesktop = useSyncExternalStore(subscribeDevice, desktop, () => false);
     const [recordMenu, setRecordMenu] = useState(false);
     const [folded, setCollapsed] = useState(false);
-    const collapsed = folded && !isRecording && !recordMenu;
+    const [feedbackSlot, setFeedbackSlot] = useState<HTMLDivElement | null>(null);
+    const [reviewOpen, setReviewOpen] = useState(false);
+    const collapsed = folded && !isRecording && !recordMenu && !reviewOpen;
     const playerRef = useRef<HTMLDivElement>(null);
     const [audioUnlocked, setAudioUnlocked] = useState(false);
     const collapseTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -89,7 +93,8 @@ export function VideoControls() {
     useEffect(() => {
         if (videoPlaying && !audioUnlocked && isVideoActive && !isRecording) {
 
-            const handleUnmute = () => {
+            const handleUnmute = (event: Event) => {
+                if (event.target instanceof Element && event.target.closest('[data-feedback-ui]')) return;
                 if (globalVideoElement) {
                     globalVideoElement.muted = false;
                     globalVideoElement.volume = 1;
@@ -102,8 +107,8 @@ export function VideoControls() {
 
             // Wait a tiny bit so the play-button click itself doesn't immediately trigger unmute
             const timer = setTimeout(() => {
-                document.addEventListener('click', handleUnmute, { once: true });
-                document.addEventListener('touchstart', handleUnmute, { once: true });
+                document.addEventListener('click', handleUnmute);
+                document.addEventListener('touchstart', handleUnmute);
             }, 300);
 
             return () => {
@@ -245,9 +250,19 @@ export function VideoControls() {
         );
     }
 
+    // Keep the keyed board mounted across the player's automatic collapse.
+    const file = projectId && feedbackFile(activeContent?.file_path, activeGDriveVideo?.driveFileId);
+    const feedback = projectId && file && activeContent ? (
+        <FeedbackGate key={projectId} projectId={projectId} driveFileId={file}
+            filename={activeGDriveVideo?.filename || activeContent.name} slot={feedbackSlot}
+            collapsed={collapsed} duration={videoDuration} onOpenChange={setReviewOpen} />
+    ) : null;
+
     // --- Collapsed: slim progress bar only ---
     if (collapsed) {
         return (
+            <>
+            {feedback}
             <div
                 className="stage-video-mini absolute bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-auto w-[500px] max-w-[85vw] cursor-pointer group transition-all duration-[800ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
                 aria-label="展開播放列" role="button" tabIndex={0}
@@ -277,12 +292,14 @@ export function VideoControls() {
                     />
                 </div>
             </div>
+            </>
         );
     }
 
     // --- Full controls when expanded ---
     return (
         <>
+        {feedback}
         {audioIssue && videoVolume > 0 && audioIssue === source?.uuid && (
             <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[95] pointer-events-none">
                 <div className="bg-amber-900/85 backdrop-blur border border-amber-500/40 text-amber-100 text-[11px] px-3 py-1.5 rounded-full shadow-lg">
@@ -363,6 +380,7 @@ export function VideoControls() {
                             <span className="w-12"></span>
                         </div>
                     )}
+                    {feedback && !isRecording && <div className="empty:hidden" ref={setFeedbackSlot} />}
 
                     <div className="flex items-center gap-3">
                         <span className="text-white text-xs font-mono w-12 text-right">
@@ -444,7 +462,7 @@ export function VideoControls() {
                             max="1"
                             step="0.05"
                             value={videoVolume}
-                            onChange={(e) => setVideoVolume(parseFloat(e.target.value))}
+                            onChange={e => { setAudioUnlocked(true); setVideoVolume(parseFloat(e.target.value)); }}
                             className="w-24 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-emerald-500"
                         />
                         <span className="text-white text-xs font-mono w-8">

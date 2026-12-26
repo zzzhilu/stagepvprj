@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ProjectService, type ProjectSummary } from '@/lib/project-service';
+import { ProjectFeedbackButton } from '@/components/client/feedback/ProjectFeedbackButton';
 
 const AUTH_KEY = 'stagepv_admin_auth';
 
@@ -217,6 +218,7 @@ export default function LandingPage() {
                         {copied === `${p.id}:gdrive` ? '✅ 已複製' : '☁️ GDrive 分享'}
                       </button>
                     </div>
+                    <ProjectFeedbackButton projectId={p.id} />
                   </div>
                 ))}
               </div>

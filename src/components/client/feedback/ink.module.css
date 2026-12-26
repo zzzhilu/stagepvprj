@@ -1,0 +1,136 @@
+/* Leave the existing renderer in place. The dialog lives at document.body
+   so it stays above the client panels, including iOS safe areas. */
+.mask * { visibility: hidden !important; pointer-events: none !important; transition: none !important; }
+.mask .stage { visibility: visible !important; }
+
+.overlay {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+             max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    overflow: hidden;
+    overscroll-behavior: none;
+    box-sizing: border-box;
+    background: transparent;
+    border: none;
+    color: #f2f6fa;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.4;
+    color-scheme: dark;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.overlay[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.overlay::backdrop { background: transparent; }
+.overlay button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    padding: 0;
+    height: 42px;
+    border: 0;
+    border-radius: 11px;
+    color: #e6ebf1;
+    background: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.overlay button:disabled { opacity: .38; cursor: default; }
+.overlay button:focus-visible { outline: 2px solid #72e6cd; outline-offset: -2px; }
+@media (hover:hover) {
+    .overlay button:enabled:hover { background-color: #ffffff1c; }
+}
+.header, .bar, .hint, .warning { position: relative; z-index: 1; }
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    justify-self: center;
+    width: min(100%, 860px);
+    min-width: 0;
+    gap: 12px;
+    padding-bottom: 6px;
+}
+.header strong {
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+.header button { padding: 0 16px; background: #202a37; }
+.header .done, .header .done:enabled:hover { color: #0c2923; background: #72e6cd; }
+.header .done:focus-visible { outline-color: #063429; }
+
+.area {
+    min-height: 0;
+    min-width: 0;
+    display: grid;
+    place-items: center;
+    touch-action: none;
+}
+.area p {
+    margin: 0 12px;
+    padding: 10px 16px;
+    background: #192432;
+    border-radius: 14px;
+    text-align: center;
+    font-size: 14px;
+}
+.page {
+    position: fixed;
+    display: block;
+    overflow: hidden;
+    touch-action: none;
+    pointer-events: all;
+    box-shadow: 0 0 0 150vmax #090e15;
+}
+.page > g { pointer-events: none; filter: drop-shadow(0 1px 1px #000b); }
+.overlay[data-feedback-ink="draw"] .page { cursor: crosshair; }
+.area .warning {
+    align-self: end;
+    margin-bottom: 8px;
+    color: #ffd166;
+    pointer-events: none;
+}
+.bar, .palette {
+    display: flex;
+    align-items: center;
+    padding: 4px;
+    border-radius: 16px;
+    border: 1px solid #ffffff21;
+    background: #17202dec;
+    box-shadow: 0 6px 24px #0004;
+}
+.bar { justify-self: center; margin-top: 6px; }
+.bar button { width: clamp(34px, (100vw - 30px) / 7, 44px); }
+.bar button[aria-pressed=true] { color: #ffd166; background: #ffd16625; }
+.color { position: relative; }
+.color i { width: 18px; height: 18px; border-radius: 50%; }
+.palette { position: absolute; bottom: calc(100% + 14px); right: -55px; }
+.palette button[aria-pressed=true] i { box-shadow: 0 0 0 2px #17202d, 0 0 0 4px white; }
+.hint {
+    justify-self: center;
+    max-height: min(18dvh, 98px);
+    max-width: min(100%, 780px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    color: #b7c4d2;
+    padding: 12px 0 6px;
+    font-size: 13px;
+    text-align: center;
+    text-wrap: balance;
+}

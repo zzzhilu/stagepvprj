@@ -141,7 +141,7 @@ export default function VideoProgressEditorPage() {
             <InAppBrowserNotice />
 
             {/* Video Controls */}
-            <VideoControls />
+            <VideoControls projectId={projectId} />
 
             {/* Bottom Left Panel - Views & Cues */}
             <BottomLeftPanel defaultCollapsed={true} />

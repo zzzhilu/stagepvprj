@@ -308,7 +308,8 @@ export function VideoManager() {
 
     // Global interaction listener: unmute video if it was forcefully muted by browser policy
     useEffect(() => {
-        const handleInteraction = () => {
+        const handleInteraction = (event: Event) => {
+            if (event.target instanceof Element && event.target.closest('[data-feedback-ui]')) return;
             if (!useStore.getState().isRecordingMode && !cameraStreamActive && videoRef.current && videoRef.current.muted && videoVolume > 0 && videoPlaying) {
                 videoRef.current.muted = false;
                 videoRef.current.volume = videoVolume;

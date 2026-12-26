@@ -7,7 +7,13 @@ import { ADMIN_TOKEN_HEADER } from './admin-client';
  *
  * 若 ADMIN_PASSWORD 未設定,fallback 到舊密碼以免鎖死(部署後請務必設定並移除 fallback)。
  */
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '0903';
+const LEGACY_PASSWORD = '0903';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || LEGACY_PASSWORD;
+
+// New privileged features require an explicitly configured admin login.
+export function hasConfiguredAdmin(): boolean {
+    return !!ADMIN_PASSWORD.trim() && ADMIN_PASSWORD !== LEGACY_PASSWORD;
+}
 
 /** 用密碼衍生的 token:密碼一改 token 即失效 */
 export function makeAdminToken(): string {

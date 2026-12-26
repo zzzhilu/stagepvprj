@@ -4,6 +4,7 @@ import { StageModels } from './StageModels';
 import { DrawingOverlay } from './DrawingOverlay';
 import { fitFov } from '@/lib/design/framing';
 import { registerStageCamera } from '@/lib/recording-shot';
+import { registerInkCamera } from '@/lib/feedback-camera';
 import { pickRenderer } from './pick-renderer';
 import { isDeck } from '@/lib/stage-kit';
 import { PaperFigureRenderer } from './PaperFigureRenderer';
@@ -326,6 +327,25 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
     const activeCamera = views.find(v => v.id === activeViewId)?.camera;
     const output = useThree(s => s.gl.domElement);
     const recording = useStore(s => s.isRecordingMode);
+    const [annotating, setAnnotating] = useState(false);
+    const inkPausedAt = useRef<number | null>(null);
+    useEffect(() => {
+        if (plot) return;
+        return registerInkCamera(output, {
+            getCamera: () => useStore.getState().isRecordingMode ? null : cameraRef.current,
+            getOrbit: () => controlsRef.current,
+            suspend: active => {
+                // Opening a note mid-transition should not cancel a preset.
+                const paused = inkPausedAt.current;
+                if (!active && paused !== null && animationRef.current?.active) {
+                    animationRef.current.startTime += performance.now() - paused;
+                }
+                inkPausedAt.current = active ? performance.now() : null;
+                setAnnotating(active);
+            },
+            invalidate: requestFrame,
+        });
+    }, [output, plot, requestFrame]);
     useEffect(() => {
         if (plot) return;
         return registerStageCamera(output, {
@@ -355,7 +375,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
         ? fitFov(activeCamera.fov, s.size.width / s.size.height, activeCamera.frameAspect) : undefined);
     // Initialize camera animation when view changes
     useEffect(() => {
-        if (useStore.getState().isRecordingMode || !activeViewId || !controlsRef.current || !cameraRef.current) return;
+        if (inkPausedAt.current !== null || useStore.getState().isRecordingMode || !activeViewId || !controlsRef.current || !cameraRef.current) return;
 
         const view = views.find(v => v.id === activeViewId);
         if (!view) return;
@@ -414,7 +434,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
         }
 
         const anim = animationRef.current;
-        if (!anim || !anim.active || !cameraRef.current || !controlsRef.current) return;
+        if (inkPausedAt.current !== null || !anim || !anim.active || !cameraRef.current || !controlsRef.current) return;
 
         const elapsed = performance.now() - anim.startTime;
         const progress = Math.min(elapsed / anim.duration, 1);
@@ -461,7 +481,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
                 makeDefault
                 target={savedTarget}
                 onChange={() => { if (controlsRef.current) savedTarget.copy(controlsRef.current.target); }}
-                enabled={!drawingMode && !paperFigureMode && !walkMode}
+                enabled={!annotating && !drawingMode && !paperFigureMode && !walkMode}
                 enablePan={true}
                 enableZoom={true}
                 enableRotate={true}
@@ -480,7 +500,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
             />}
 
             {/* Walk Mode Controller — always mounted so WASD auto-enter works */}
-            {!plot && !recording && <WalkModeController />}
+            {!plot && !recording && !annotating && <WalkModeController />}
 
             {/* Helper component to capture camera state when triggered from Admin UI */}
             <CameraCapture controlsRef={controlsRef} />

@@ -56,7 +56,7 @@ export function ClientStage({ projectId, projectName, dataReady, children, playl
             <InAppBrowserNotice />
             <DrawingOverlay projectId={projectId} />
             <div data-ui-element><ClientControls /></div>
-            <div data-ui-element><VideoControls /></div>
+            <div data-ui-element><VideoControls projectId={!demo && dataReady ? projectId : undefined} /></div>
             <BottomLeftPanel defaultCollapsed={true} />
             <RigPanel />
             <ErrorBoundary>
