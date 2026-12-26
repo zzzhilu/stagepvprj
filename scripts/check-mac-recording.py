@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from apple_movie import check_movie, check_recording
+from apple_movie import COLORS, check_movie, check_recording
 
 HOST = 'http://127.0.0.1:4321'
 
@@ -130,10 +130,12 @@ def check_local_file(driver, trace, tone):
         script=Path(__file__).with_name('apple-check-take.swift')
         result=json.loads(subprocess.check_output(['swift',str(script),str(file)],timeout=150))
     trace('Movie native',result)
-    if abs(result['duration']-10)>.5 or min(result['first'][0],result['later'][1],result['later'][2])<30:
+    if (result['resolution']!=[1280,720] or abs(result['duration']-10)>.5
+            or min(result['first'][0],result['later'][1],result['later'][2])<30):
         raise RuntimeError('AVFoundation did not decode the expected bars and timing')
-    if tone and (not 612<result['frequency']<628 or result['loud']<8):
-        raise RuntimeError('Missing 620 Hz signal in the recorded file')
+    if tone and (result['tracks']!=1 or not 612<result['frequency']<628 or result['loud']<9
+                 or result['toneWindows']<36 or result['maxGap']>.25):
+        raise RuntimeError('Incomplete or incorrect 620 Hz signal in the recorded file')
     if not tone and result['tracks']:
         raise RuntimeError('Expected silent output')
 
@@ -153,7 +155,7 @@ def film(driver, trace, tone=False):
     driver.js(OBSERVE)
     responsive=True
     try:
-        check_recording(driver,HOST,trace,tone=tone)
+        check_recording(driver,HOST,trace,tone=tone,defer_playback=True)
     except TimeoutError:
         responsive=False
         raise
@@ -164,7 +166,20 @@ def film(driver, trace, tone=False):
             trace('Failed example',['file',str(exc)[:180]])
         raise
     else:
+        # The real client restores its saved view without opening the download.
+        # Check that canvas before the independent operating system decoder.
+        time.sleep(3)
+        recovered=driver.js("""
+            const state={recording:!!document.documentElement.dataset.stageTake,
+                controls:!!document.querySelector('button[aria-label="錄製舞台"]'),
+                audio:document.querySelector('dialog[open]')?.innerText.includes('已加入影片音軌')};
+        """+COLORS)
+        trace('Movie restored',recovered)
         check_local_file(driver,trace,tone)
+        if (recovered.get('recording') or not recovered.get('controls') or recovered.get('error')!=0
+                or sum(recovered.get('colors',[]))<10):
+            raise RuntimeError('Stage did not recover after recording')
+        trace('Movie recorded',True)
     finally:
         if responsive:
             trace('Movie probe',driver.js(READ))

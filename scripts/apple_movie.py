@@ -223,7 +223,7 @@ def independent_movie(driver,host,trace):
     trace('Movie independent',driver.js(query))
 
 
-def check_recording(driver, host, trace, tone=False):
+def check_recording(driver, host, trace, tone=False, defer_playback=False):
     """On a Mac, exercise the actual dialog and inspect the film in memory."""
     if driver.platform!='mac' or host!='http://127.0.0.1:4321':
         raise RuntimeError('Recording test restricted to the disposable local Mac fixture')
@@ -260,7 +260,7 @@ def check_recording(driver, host, trace, tone=False):
             HTMLAnchorElement.prototype.click=function(){
                 if(!this.download||!this.href.startsWith('blob:'))return click.call(this);
                 HTMLAnchorElement.prototype.click=click;
-                const result={};
+                const result={},nativeCheck="""+('true' if defer_playback else 'false')+""";
                 const mark=()=>document.documentElement.dataset.taken=JSON.stringify(result);
                 fetch(this.href).then(r=>r.blob()).then(file=>{
                     result.size=file.size; result.mime=file.type;
@@ -272,8 +272,16 @@ def check_recording(driver, host, trace, tone=False):
                             // The MP4 MIME type can contain several comma-separated codecs.
                             data.value=reader.result.slice(reader.result.lastIndexOf(',')+1);
                             document.body.appendChild(data);
+                            if(nativeCheck){result.saved=true;mark()}
                         };
+                        reader.onerror=()=>{result.error='read';mark()};
                         reader.readAsDataURL(file);
+                    }
+                    // The local AVFoundation probe will decode the saved file.
+                    // Avoid allocating a second decoder as WebGL is resizing.
+                    if(nativeCheck){
+                        if(!file.size||file.size>=16*1024*1024){result.error='size';mark()}
+                        return;
                     }
                     const v=document.createElement('video');
                     v.muted=true; v.playsInline=true; v.preload='auto';
@@ -323,6 +331,10 @@ def check_recording(driver, host, trace, tone=False):
     output=s.get('output') or {}
     if not during or not during['hidden'] or during['cursor']!='none' or during['dimensions']!=[1280,720]:
         raise RuntimeError('Mac did not reach the clean recording canvas')
+    if defer_playback:
+        if not output.get('saved') or s.get('hidden') or s.get('state'):
+            raise RuntimeError('The download or client did not finish')
+        return
     if output.get('resolution')!=[1280,720] or abs((output.get('seconds') or 0)-10)>.5:
         raise RuntimeError('Mac film has missing or incorrect metadata')
     if not all(n>30 for n in [output['first'][0], output['later'][1], output['later'][2]]):

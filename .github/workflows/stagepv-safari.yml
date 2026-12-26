@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   mac-recording:
-    if: github.event.before == '1faa28969801d31d4039f827a35b39f5838abcb4' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == 'b1fef597b84a6ed08f2b6535de6ca5ef20f8caa0' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +27,7 @@ jobs:
           python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-rigs.mp4","xb").write(movie_bytes())'
           python3 -c 'import sys; sys.path.insert(0,"scripts"); from stage_movie import movie_bytes; open("public/fixture-tone.mp4","xb").write(movie_bytes(tone=True))'
           printf '%s' '<!doctype html><title>StagePV canvas fixture</title><body></body>' > public/fixture-canvas.html
-      - name: Compare independent color cards with the local StagePV recorder
+      - name: Test restoration after capture and decode the saved take separately
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |

@@ -22,7 +22,7 @@ func countColors(_ image: CGImage) -> [Int] {
     return totals
 }
 
-func measure(_ asset: AVAsset, _ track: AVAssetTrack) throws -> (Double, Double) {
+func measure(_ asset: AVAsset, _ track: AVAssetTrack) throws -> [String: Double] {
     let reader = try AVAssetReader(asset: asset)
     let options: [String: Any] = [
         AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16,
@@ -34,6 +34,11 @@ func measure(_ asset: AVAsset, _ track: AVAssetTrack) throws -> (Double, Double)
     var crossings = 0
     var high = false
     var active = 0.0
+    var span = 0.0
+    var silent = 0.0
+    var flat = 0.0
+    var count = 0
+    var windows: [Double] = []
     while let buffer = pcm.copyNextSampleBuffer() {
         guard let format = CMSampleBufferGetFormatDescription(buffer),
               let info = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
@@ -45,17 +50,33 @@ func measure(_ asset: AVAsset, _ track: AVAssetTrack) throws -> (Double, Double)
         }
         guard status == noErr else { continue }
         var audible = false
+        let dt = 1.0 / info.mSampleRate
         for i in stride(from: 0, to: samples.count, by: Int(info.mChannelsPerFrame)) {
+            span += dt
+            silent += dt
             if samples[i] < -80 { high = false }
             if samples[i] > 80 {
                 audible = true
-                if !high { crossings += 1 }
+                flat = max(flat, silent)
+                silent = 0
+                if !high { crossings += 1; count += 1 }
                 high = true
+            }
+            // The whole-buffer estimate includes partial silence around
+            // encoder startup. Measure pitch and dropouts separately.
+            if span >= 0.25 {
+                windows.append(Double(count) / span)
+                count = 0
+                span = 0
             }
         }
         if audible { active += Double(CMSampleBufferGetNumSamples(buffer)) / info.mSampleRate }
     }
-    return (active, Double(crossings) / max(0.001, active))
+    windows.sort()
+    return ["loud": active, "overall": Double(crossings) / max(0.001, active),
+            "frequency": windows.isEmpty ? 0.0 : windows[windows.count / 2],
+            "maxGap": max(flat, silent), "windows": Double(windows.count),
+            "toneWindows": Double(windows.filter { $0 > 612 && $0 < 628 }.count)]
 }
 
 let source = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[1]))
@@ -66,10 +87,11 @@ images.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 2)
 let first = try await images.image(at: CMTime(value: 1, timescale: 1))
 let later = try await images.image(at: CMTime(value: 7, timescale: 1))
 let audio = try await source.loadTracks(withMediaType: .audio)
-let level = try audio.first.map { try measure(source, $0) } ?? (0.0, 0.0)
-let result: [String: Any] = [
+let level = try audio.first.map { try measure(source, $0) } ?? [:]
+var result: [String: Any] = [
     "duration": length.seconds, "first": countColors(first.image), "later": countColors(later.image),
-    "tracks": audio.count, "loud": level.0, "frequency": level.1
+    "tracks": audio.count, "resolution": [first.image.width, first.image.height]
 ]
+for (k,v) in level { result[k] = v }
 let data = try JSONSerialization.data(withJSONObject: result)
 print(String(decoding: data, as: UTF8.self))
