@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import Hls from 'hls.js';
 import { useFrame, useThree } from '@react-three/fiber';
 import { connectVideo, currentVideoTexture } from '@/lib/stage-video';
+import { isAppleWebKit } from '@/lib/device';
 
 // Global video element that can be accessed by both the renderer and controls
 export let globalVideoElement: HTMLVideoElement | null = null;
@@ -34,6 +35,14 @@ function playCurrent(video: HTMLVideoElement) {
             }
         });
     });
+}
+
+// Keep play() inside the user's click on WebKit. The effect below still
+// handles Cue playback, source changes and delayed metadata.
+export function startInlinePlayback() {
+    if (!isAppleWebKit(navigator.userAgent)) return;
+    const video = owner?.video;
+    if (video && video.src) playCurrent(video);
 }
 
 // Check if URL is HLS stream
@@ -90,6 +99,15 @@ export function VideoManager() {
         video.muted = true; // Required for iOS Safari autoplay
         video.playsInline = true; // Required for iOS inline playback
         video.setAttribute('playsinline', ''); // Extra attribute for older iOS
+        if (isAppleWebKit(navigator.userAgent)) {
+            // The LED uses this same decoder. Keeping it in the document
+            // avoids suspended frame delivery on detached iOS media elements.
+            video.defaultMuted = true;
+            video.setAttribute('aria-hidden', 'true');
+            video.tabIndex = -1;
+            video.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;pointer-events:none;z-index:-1';
+            document.body.appendChild(video);
+        }
 
         // Store reference
         videoRef.current = video;

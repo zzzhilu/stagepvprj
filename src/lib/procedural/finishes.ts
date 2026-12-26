@@ -223,8 +223,9 @@ export function dress(g: T.BufferGeometry, role: Skin, finish: Finish, chair = f
     return g;
 }
 
-export function applyFinish(mat: T.MeshStandardMaterial) {
-    const added = addShaderPatch(mat, 'venue-pbr-2', (shader) => {
+export function applyFinish(mat: T.MeshStandardMaterial, serviceLights: 'ambient' | 'constant' = 'ambient') {
+    const patchKey = serviceLights === 'constant' ? 'venue-pbr-2-constant' : 'venue-pbr-2';
+    const added = addShaderPatch(mat, patchKey, (shader) => {
         shader.uniforms.venueMap = { value: finishAtlas() };
         shader.vertexShader =
             `attribute vec3 finishUV; attribute vec4 finishTint;
@@ -261,7 +262,7 @@ export function applyFinish(mat: T.MeshStandardMaterial) {
             float grazing = 1.0 - abs(dot(eyeRay,normal));
             float strip = 1.0 - smoothstep(.025,.25,abs(reflectedY-.26));
             float metal = smoothstep(.26,.66,venueSurface.b);
-            vec3 houseLevel = min(ambientLightColor * 100.,vec3(1.));
+            vec3 houseLevel = ${serviceLights === 'constant' ? 'vec3(1.)' : 'min(ambientLightColor * 100.,vec3(1.))'};
             // The editor's direct ACES output compresses near-black values.
             #ifdef TONE_MAPPING
                 houseLevel *= 2.1;

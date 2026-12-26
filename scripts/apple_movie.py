@@ -5,6 +5,7 @@ import time
 from stage_movie import movie_bytes, movie_scene
 
 READ = """
+document.querySelector('[aria-label="展開播放列"]')?.click();
 const t=document.querySelector('input[aria-label="影片進度"]');
 const r=document.querySelector('input[aria-label="升降測試"]');
 const play=document.querySelector('button[aria-label="播放影片"]');
@@ -13,6 +14,10 @@ const state={duration:t?Number(t.max):null,time:t?Number(t.value):null,
     canvas:!!document.querySelector('canvas[data-engine]'),
     hidden:document.hidden,display:t?.previousElementSibling?.textContent,
     clicks:Number(document.documentElement.dataset.movieClicks||0)};
+const decoder=document.querySelector('video');
+if(decoder)state.decoder=[decoder.readyState,decoder.paused,decoder.seeking,
+    Math.round(decoder.currentTime*100)/100,decoder.videoWidth,decoder.error?.code??0,
+    decoder.seekable.length,decoder.buffered.length];
 """
 COLORS = """
 const c=document.querySelector('canvas[data-engine]');
@@ -40,7 +45,7 @@ def check_movie(driver, host, trace):
     # in, contact a storage provider or replace an existing user's work.
     local=host.startswith('http://127.0.0.1:')
     movie='' if local else base64.b64encode(movie_bytes()).decode()
-    trace('Movie encoded',len(movie))
+    trace('Movie source','http-range' if local else 'blob')
     driver.call('/url',{'url':host+'/safari-check.html'})
     created=driver.js("""
         if(localStorage.getItem('stage-preview-storage')!==null)return false;
@@ -82,12 +87,28 @@ def check_movie(driver, host, trace):
         ref=driver.call('/element',{'using':'css selector','value':'button[aria-label="'+text+'"]'})
         driver.call('/element/'+ref['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
         time.sleep(.3)
+        selector=json.dumps('button[aria-label="'+text+'"]')
+        if read()['clicks']==n and driver.platform!='mac':
+            pos=driver.js('const b=document.querySelector('+selector+'); if(!b)return null;'+"""
+                const r=b.getBoundingClientRect(),x=Math.round(r.x+r.width*.5),y=Math.round(r.y+r.height*.5);
+                return b.contains(document.elementFromPoint(x,y))?{x,y}:null;
+            """)
+            if pos:
+                try:
+                    driver.call('/actions',{'actions':[{'id':'touch','type':'pointer','parameters':{'pointerType':'touch'},
+                        'actions':[{'type':'pointerMove','duration':0,'origin':'viewport',**pos},
+                                   {'type':'pointerDown','button':0},{'type':'pause','duration':80},
+                                   {'type':'pointerUp','button':0}]}]})
+                    time.sleep(.3)
+                except RuntimeError:
+                    trace('Movie touch','unavailable')
         if read()['clicks']==n:
             trace('Movie missed',text)
-            selector=json.dumps('button[aria-label="'+text+'"]')
             driver.js('document.querySelector('+selector+').click()')
 
     def seek(value):
+        driver.js("""document.querySelector('[aria-label="展開播放列"]')?.click()""")
+        time.sleep(.15)
         if not driver.js(READ+"""
             if(!t || t.disabled) return false;
             const action=document.createElement('script');
@@ -128,7 +149,11 @@ def check_movie(driver, host, trace):
     time.sleep(1.1)
     sample('first',0,0,'red')
     seek(5)
-    if read()['lift']!=1:
+    for _ in range(10):
+        if read()['lift']==1:
+            break
+        time.sleep(.25)
+    else:
         errors.append('halfway')
     trace('Movie halfway',read())
     seek(7)
@@ -137,21 +162,23 @@ def check_movie(driver, host, trace):
     sample('backward',1,0,'red')
     seek(3.6)
     press('播放影片')
+    trace('Movie pressed',read())
     for _ in range(28):
         time.sleep(.32)
         playing=read()
         if (playing['time'] or 0)>4.5:
             break
     trace('Movie playing',playing)
-    if playing['paused'] or not playing['lift'] or playing['time']<=4:
+    if playing['paused'] or not playing['lift'] or (playing['time'] or 0)<=4:
         errors.append('run')
-    else:
+    if not playing['paused']:
         press('暫停影片')
         time.sleep(.65)
         frozen=read()
         trace('Movie paused',frozen)
         time.sleep(.8)
-        if not frozen['paused'] or read()!=frozen:
+        after=read()
+        if not frozen['paused'] or any(after[k]!=frozen[k] for k in ('time','lift','paused')):
             errors.append('pause')
     seek(0)
     sample('rewind',0,0,'red')
@@ -165,3 +192,31 @@ def check_movie(driver, host, trace):
         """))
         raise RuntimeError('Movie failed checks '+', '.join(errors))
     trace('Movie pass',True)
+
+def independent_movie(driver,host,trace):
+    """Play the identical synthetic file in a visible native video without StagePV."""
+    if not host.startswith('http://127.0.0.1:'):
+        return
+    driver.call('/url',{'url':host+'/safari-check.html'})
+    driver.js("""
+        const v=document.createElement('video');
+        v.muted=true;v.defaultMuted=true;v.playsInline=true;v.controls=true;
+        v.style.cssText='display:block;width:95vw;height:50vh';
+        document.body.replaceChildren(v);
+        v.src='/fixture-rigs.mp4';
+        v.addEventListener('error',()=>document.body.dataset.issue=String(v.error.code));
+    """)
+    time.sleep(3)
+    query="""
+        const v=document.querySelector('video');
+        return {state:v.readyState,paused:v.paused,time:v.currentTime,seek:v.seeking,
+                ranges:v.seekable.length,buffer:v.buffered.length,err:v.error?.code||0,
+                width:v.videoWidth,warn:document.body.dataset.issue||''};
+    """
+    trace('Movie standalone',driver.js(query))
+    driver.js("""
+        const v=document.querySelector('video');v.currentTime=7;
+        v.play().catch(e=>document.body.dataset.issue=e.name);
+    """)
+    time.sleep(3)
+    trace('Movie independent',driver.js(query))

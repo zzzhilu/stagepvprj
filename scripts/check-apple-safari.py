@@ -608,7 +608,7 @@ if __name__=='__main__':
             raise
     try:
         if opts.movie:
-            from apple_movie import check_movie
+            from apple_movie import check_movie,independent_movie
             from apple_quick import diagnose
             failures=0
             for fn in (check_movie, quick_preview):
@@ -621,6 +621,11 @@ if __name__=='__main__':
                 except Exception as exc:
                     trace('Failed example',[fn.__name__,str(exc)[:300]])
                     failures+=1
+                    if fn==check_movie:
+                        try:
+                            independent_movie(driver,HOST,trace)
+                        except Exception as error:
+                            trace('Probe unavailable',str(error)[:150])
                     if fn==quick_preview:
                         for variant in ['normal','direct','small']:
                             try:

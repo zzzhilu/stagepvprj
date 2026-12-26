@@ -2,7 +2,7 @@
 
 import { useStore } from '@/store/useStore';
 import { firstTimeline } from '@/lib/stage-timeline';
-import { globalVideoElement, getTimelineVideo } from '../canvas/VideoManager';
+import { globalVideoElement, getTimelineVideo, startInlinePlayback } from '../canvas/VideoManager';
 import { currentVideoTexture, subscribeVideo } from '@/lib/stage-video';
 import { useRef, useEffect, useCallback, useState, useSyncExternalStore } from 'react';
 import { useRecorder, downloadRecording } from '@/hooks/useRecorder';
@@ -276,6 +276,7 @@ export function VideoControls() {
         } else {
             // Normal play/pause
             setVideoPlaying(!videoPlaying);
+            if (!videoPlaying) startInlinePlayback();
         }
     }, [isRecording, videoPlaying, stopRecording, setVideoPlaying]);
 

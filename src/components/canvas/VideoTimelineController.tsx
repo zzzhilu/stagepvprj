@@ -23,7 +23,7 @@ export function VideoTimelineController({ frozen = false }: { frozen?:boolean })
         const id = state.activeContentId;
         const content = id && !state.cameraStreamActive ? state.contentTextures.find(c => c.id === id) : undefined;
         const video = content && getTimelineVideo(content.id, content.file_path);
-        if (!video || video.readyState < 1 || video.seeking) {
+        if (!video || video.readyState < 1 || (video.seeking && state.videoPlaying)) {
             last.current = null;
             return;
         }
@@ -47,8 +47,11 @@ export function VideoTimelineController({ frozen = false }: { frozen?:boolean })
             last.current = cursor;
             if (program.length) cancelRigAnimation();
         }
-        if (cursor.time === video.currentTime) return;
-        cursor.time = video.currentTime;
+        // A paused iOS decoder can stay in seeking until the next play.
+        // Apply the requested pose immediately, then follow decoded time again.
+        const time = video.seeking ? state.videoCurrentTime : video.currentTime;
+        if (cursor.time === time) return;
+        cursor.time = time;
         const patch = sampleTimeline(cursor.program, state, cursor.time);
         if (patch) {
             applyTimelineFrame(patch);
