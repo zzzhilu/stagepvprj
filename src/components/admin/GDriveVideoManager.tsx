@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { parseDriveFolderUrl, syncGDriveFolder } from '@/lib/gdrive-sync';
+import { confirmDriveRemoval, parseDriveFolderUrl, syncGDriveFolder } from '@/lib/gdrive-sync';
 import { useStore, type GDriveVideo } from '@/store/useStore';
 import { playGDriveVideo } from '@/lib/client-playback';
 import { stageSessionId } from '@/lib/stage-project';
@@ -28,7 +28,7 @@ export function GDriveVideoManager({ projectId, onSave }: { projectId: string; o
         const session = stageSessionId();
         if (!isAuto) setIsSyncing(true);
         try {
-            const result = await syncGDriveFolder(projectId, targetFolderId, { manual: !isAuto });
+            const result = await syncGDriveFolder(projectId, targetFolderId, { manual: !isAuto, confirmRemoval: confirmDriveRemoval });
             if (!result || result.session !== stageSessionId()) return;
             const newVideos = result.videos;
             setLastSync(Date.now());

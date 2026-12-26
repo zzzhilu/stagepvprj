@@ -38,7 +38,13 @@ export function useEditorProject(projectId: string, editor: Editor, authKey: str
             }
             setFailedSave(false);
             const share = editor === 'share';
-            useStore.setState(session.restore(data, share ? 'client' : 'admin'));
+            const initial = session.restore(data, share ? 'client' : 'admin');
+            // Both editor panels select the first camera on mount. Resolve that
+            // display fallback before observing edits so an open stays read-only.
+            if (!share && initial.activeViewId === null && initial.views?.length) {
+                initial.activeViewId = initial.views[0].id;
+            }
+            useStore.setState(initial);
             if (!share) {
                 edits = observeProjectEdits({
                     current: session.current, review: editor === 'review',

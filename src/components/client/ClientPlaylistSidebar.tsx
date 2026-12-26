@@ -5,7 +5,6 @@ import { useStore, type GDriveVideo } from '@/store/useStore';
 import { playGDriveVideo } from '@/lib/client-playback';
 import { syncGDriveFolder } from '@/lib/gdrive-sync';
 import { stageSessionId } from '@/lib/stage-project';
-import { ProjectService } from '@/lib/project-service';
 
 export function ClientPlaylistSidebar({ projectId, playFirst = true }: { projectId: string; playFirst?: boolean }) {
     const [isOpen, setIsOpen] = useState(true);
@@ -14,6 +13,7 @@ export function ClientPlaylistSidebar({ projectId, playFirst = true }: { project
     const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
     const [isSyncing, setIsSyncing] = useState(false);
     const [lastSync, setLastSync] = useState<number | null>(null);
+    const [stale, setStale] = useState(false);
     
     // 從 store 取得專案的影片清單與相關函式
     const gdriveVideos = useStore(state => state.gdriveVideos);
@@ -23,7 +23,7 @@ export function ClientPlaylistSidebar({ projectId, playFirst = true }: { project
     
     // 過濾出屬於該資料夾的影片
     const activeId = useStore(s => s.activeContentId);
-    const projectVideos = gdriveVideos.filter(v => v.folderId === currentFolderId);
+    const projectVideos = gdriveVideos.filter(v => v.folderId === currentFolderId && v.driveFileId && v.filename);
 
     const formatDisplayName = (name: string) => {
         let formatted = name.replace(/\.[^.]+$/, ''); // 去除副檔名
@@ -60,24 +60,22 @@ export function ClientPlaylistSidebar({ projectId, playFirst = true }: { project
             if (!first || selected.current || !playFirst || opts?.manual || state.liveRole === 'following' ||
                 state.activeContentId !== before || !current()) return;
             selected.current = true;
-            if (state.activeContentId !== first.id) void handleVideoSelect(first);
+            void handleVideoSelect(first);
         };
         setIsSyncing(!!opts?.manual);
         try {
             const result = await syncGDriveFolder(projectId, currentFolderId, { manual: opts?.manual, signal });
             if (!current() || !result) return;
-            // Skip no-op cloud writes and preserve the existing folder sync workflow.
-            if (result.changed) {
-                ProjectService.updateProject(projectId, { gdriveVideos: result.all }).catch(err =>
-                    console.warn('Client sync write-back failed:', err)
-                );
-            }
+            // Viewer refreshes are session-local. Only the editor and the
+            // unlocked client Drive panel can persist a folder change.
+            setStale(false);
             setLastSync(Date.now());
             start(result.videos[0]);
         } catch (error) {
             if (!current()) return;
             console.warn('Client sync failed:', error);
-            start(useStore.getState().gdriveVideos.find(v => v.folderId === currentFolderId));
+            setStale(true);
+            start(useStore.getState().gdriveVideos.find(v => v.folderId === currentFolderId && v.driveFileId && v.filename));
         } finally {
             if (current()) setIsSyncing(false);
         }
@@ -137,6 +135,9 @@ export function ClientPlaylistSidebar({ projectId, playFirst = true }: { project
                         </svg>
                     </button>
                 </div>
+                {stale && <div role="status" className="px-3 py-2 text-xs text-amber-200 bg-amber-950/80">
+                    無法確認完整清單，保留上次內容。可點右上角重試。
+                </div>}
                 
                 <div className="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
                     {projectVideos.length === 0 ? (

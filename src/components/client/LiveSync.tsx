@@ -56,6 +56,9 @@ export function LiveSync({ projectId }: { projectId: string }) {
     const [clientId] = useState(getClientId);
     const remoteLive = session?.live;
     const remoteId = session?.videoId ?? null;
+    // The broadcast may arrive before this viewer finishes listing Drive.
+    const driveVideos = useStore(s => s.gdriveVideos);
+    const remoteAvailable = !!remoteId && driveVideos.some(v => v.id === remoteId);
     const remoteCue = session?.cueId;
     const playing = session?.playing ?? false;
     const offset = session?.offset ?? 0;
@@ -141,7 +144,7 @@ export function LiveSync({ projectId }: { projectId: string }) {
             }
         });
         return () => { cancelled = true; stop?.(); };
-    }, [liveRole, remoteLive, remoteId, remoteCue, playing, offset, started, setLiveRole]);
+    }, [liveRole, remoteLive, remoteId, remoteAvailable, remoteCue, playing, offset, started, setLiveRole]);
 
     // ---- 觀看端:本地操作 → 自動暫離跟隨 ----
     const prevContent = useRef(activeContentId);

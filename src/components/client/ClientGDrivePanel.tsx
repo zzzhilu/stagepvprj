@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { ProjectService } from '@/lib/project-service';
 import { stageSessionId } from '@/lib/stage-project';
-import { syncGDriveFolder, parseDriveFolderUrl, GDRIVE_SERVICE_ACCOUNT } from '@/lib/gdrive-sync';
+import { confirmDriveRemoval, syncGDriveFolder, parseDriveFolderUrl, GDRIVE_SERVICE_ACCOUNT } from '@/lib/gdrive-sync';
 
 /**
  * 影像進度頁 · 客戶編輯模式:客戶自行貼上 Google Drive 資料夾連結,
@@ -36,7 +36,7 @@ export function ClientGDrivePanel({ projectId }: { projectId: string }) {
         if (!folderId) return;
         setStatus('syncing'); setMessage('');
         try {
-            const result = await syncGDriveFolder(projectId, folderId, { manual: true });
+            const result = await syncGDriveFolder(projectId, folderId, { manual: true, confirmRemoval: confirmDriveRemoval });
             if (!result || result.session !== stageSessionId()) {
                 setStatus('idle');
                 return;

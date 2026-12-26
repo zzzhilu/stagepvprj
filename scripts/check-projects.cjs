@@ -8,7 +8,7 @@ global.localStorage = {getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
 const {useStore: store,applyTimelineFrame} = require('../src/store/useStore.ts');
 const {restoreStageProject,beginStageSession,observeProjectEdits} = require('../src/lib/stage-project.ts');
 const {mergeFolder,syncGDriveFolder} = require('../src/lib/gdrive-sync.ts');
-const {playR2Video,playGDriveVideo} = require('../src/lib/client-playback.ts');
+const {playR2Video,playGDriveVideo,shareStart} = require('../src/lib/client-playback.ts');
 const {clientExample} = require('../src/lib/client-example.ts');
 const marker = {id:'m',time:1,cueId:'go'};
 const cue = {id:'go',name:'cue 1',transforms:[],order:1};
@@ -206,6 +206,93 @@ test('out-of-order folder responses and partial failures cannot empty or replace
         assert.equal(store.getState().gdriveVideos,latest);
         assert.equal(store.getState().gdriveFolders.p,'new');
     } finally {global.fetch=original;}
+});
+test('old covers stay pinned, explicit playlists start in their own folder and URL overrides win',()=>{
+    const d={...project,gdriveFolders:{p:'folder'},r2Videos:[clip]};
+    assert.deepEqual(shareStart(d,'p',false,null,null),{video:undefined,playFirst:false});
+    assert.deepEqual(shareStart(d,'p',true,null,null),{video:undefined,playFirst:true});
+    assert.deepEqual(shareStart(d,'p',true,null,'go'),{video:undefined,playFirst:false});
+    assert.equal(shareStart(d,'p',true,'R',null).video,clip);
+    assert.equal(shareStart(d,'p',true,'file','go').video,drive);
+    assert.equal(shareStart(d,'p',true,'D','go').playFirst,false);
+    assert.equal(shareStart(d,'p',true,'bad',null).video,undefined);
+    assert.equal(shareStart(d,'other',true,null,null).playFirst,false);
+    assert.equal(shareStart({...d,defaultContentId:null},'p',true,null,null).video,undefined);
+    assert.equal(shareStart({...d,defaultContentId:null},'p',false,null,null).video,clip);
+});
+test('a historical unbound Drive record must never replace the cover or request /undefined',()=>{
+    const old={id:'legacy_drive_file_1234567',name:'cover.png'};
+    const d={...project,defaultContentId:null,gdriveVideos:[old,drive]};
+    assert.equal(shareStart(d,'p',false,null,null).video,undefined);
+    assert.equal(shareStart(d,'p',false,null,'go').video,undefined);
+    const explicit=shareStart(d,'p',false,old.id,null).video;
+    assert.equal(explicit.driveFileId,old.id);
+    assert.equal(explicit.filename,'cover.png');
+    assert.equal(old.driveFileId,undefined);
+    assert.equal(shareStart({...d,gdriveVideos:[{id:'x',name:'demo'}]},'p',false,'x',null).video,undefined);
+});
+test('two independent viewer refreshes agree on new Drive IDs for live follow',()=>{
+    const files=[{id:'fresh',name:'new.mp4'}];
+    const id=folder=>mergeFolder(folder,files,[drive],[cue]).videos[0].id;
+    assert.equal(id('a'),id('a'));
+    assert.notEqual(id('a'),id('b'));
+});
+test('empty, truncated, wrong-folder or flagged Drive responses are non-destructive until an editor confirms',async()=>{
+    const original=global.fetch;
+    const current=[drive,{...drive,id:'d2',driveFileId:'file2'}];
+    const partial=[{id:drive.driveFileId,name:drive.filename}];
+    store.setState({gdriveFolders:{p:'folder'},gdriveVideos:current});
+    const watcher=observe();
+    try {
+        let prompts=0;
+        const allow=()=>{prompts++;return true;};
+        for(const reply of [{videos:[]},{videos:partial},{videos:partial,folder:{id:'other'}},
+            {videos:partial,incompleteSearch:true},{videos:partial,nextPageToken:'more'}]) {
+            global.fetch=async()=>({ok:true,json:async()=>reply});
+            await assert.rejects(syncGDriveFolder('p','folder',{confirmRemoval:allow}),/清單/);
+            await assert.rejects(syncGDriveFolder('p','folder',{manual:true}),/清單/);
+            assert.equal(store.getState().gdriveVideos,current);
+        }
+        assert.equal(prompts,0);
+        global.fetch=async()=>({ok:true,json:async()=>({videos:partial})});
+        const cancel=await syncGDriveFolder('p','folder',{manual:true,confirmRemoval:n=>{assert.equal(n,1);return false;}});
+        assert.equal(cancel,null);
+        assert.equal(store.getState().gdriveVideos,current);
+        watcher.flush();assert.deepEqual(watcher.saves,[]);
+        const saved=await syncGDriveFolder('p','folder',{manual:true,confirmRemoval:allow});
+        assert.equal(prompts,1);
+        assert.equal(saved.videos.length,1);
+        assert.equal(saved.videos[0],drive);
+        watcher.flush();
+        assert.deepEqual(watcher.saves,[{gdriveVideos:[drive]}]);
+    } finally {watcher.dispose();global.fetch=original;}
+});
+test('old built-in work lights remain off, edited spotlights and explicit zero spill are preserved',()=>{
+    const all=store.getInitialState().spotLights.map(l=>({...l,enabled:true}));
+    const old={stageObjects:[{id:'stage'}],spotLights:all};
+    const opening=restoreStageProject(old,'admin');
+    assert.equal(opening.ledSpillIntensity,.8);
+    assert.equal(opening.stageLights.length,3);
+    assert.ok(opening.stageLights.every(l=>!l.enabled));
+    const edited=restoreStageProject({...old,ledSpillIntensity:0},'client');
+    assert.equal(edited.ledSpillIntensity,0);
+    assert.ok(edited.stageLights.every(l=>!l.enabled));
+    assert.equal(restoreStageProject({stageObjects:[]},'admin').ledSpillIntensity,.3);
+    assert.equal(restoreStageProject({...old,spotLights:all.map(l=>({...l,intensity:9}))},'client').stageLights[0].enabled,true);
+    assert.equal(all[0].enabled,true);
+});
+test('recalling unchanged or removed lights never dirties the project, actual changes still save',()=>{
+    const l={id:'lamp',position:[0,4,0],rotation:[0,0,0],intensity:1,color:'#ffffff',enabled:true};
+    store.setState({stageLights:[l],cues:[
+        {...cue,lightStates:[{...l,id:'unknown'}]},
+        {...cue,id:'same',lightStates:[structuredClone(l)]},
+        {...cue,id:'changed',lightStates:[{...l,intensity:2}]}
+    ]});
+    const w=observe();
+    store.getState().applyCue('go');store.getState().applyCue('same');w.flush();
+    assert.deepEqual(w.saves,[]);
+    store.getState().applyCue('changed');w.dispose();
+    assert.deepEqual(w.saves,[{stageLights:[{...l,intensity:2}]}]);
 });
 test('Drive route loads all 213 files across pages, including an empty intermediate page',async()=>{
     const sizes=[100,0,100,13];

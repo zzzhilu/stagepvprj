@@ -20,9 +20,10 @@ export function mergeFolder(folderId: string, files: FileInfo[], previous: GDriv
             old.size === file.size && old.cueId === cueId) return old;
         return {
             ...old,
-            // Keep legacy links stable. A moved file may also still be listed in
-            // a different folder, so never copy its internal ID into two rows.
-            id: sameFolder ? old.id : Math.random().toString(36).substring(2, 11),
+            // New files must have the same ID in two independent viewers
+            // for live follow, even before the editor saves the new list.
+            // Preserve existing IDs and distinguish moves between folders.
+            id: sameFolder ? old.id : 'drive:' + folderId + ':' + file.id,
             driveFileId: file.id, filename: file.name, thumbnail_url: file.thumbnail_url, size: file.size,
             uploadedAt: old?.uploadedAt ?? (Date.parse(file.createdTime || '') || Date.now()),
             folderId, cueId,
@@ -32,9 +33,16 @@ export function mergeFolder(folderId: string, files: FileInfo[], previous: GDriv
     return { videos, all: unchanged ? previous : [...rest, ...videos] };
 }
 
+// A successful HTTP response can still be a short listing. Only an explicit
+// edit can discard existing file IDs and their saved Cue / UV assignments.
+export function confirmDriveRemoval(count: number) {
+    return window.confirm('Drive 這次少了 ' + count + ' 個檔案。可能是權限或同步不完整。\n' +
+        '確定要從專案移除這些項目和它們的 Cue、時間軸及 UV 設定嗎？取消會保留原清單。');
+}
+
 // All three sync entry points use the same ordering, ID and timeline rules.
 export async function syncGDriveFolder(projectId: string, folderId: string,
-    options?: { manual?: boolean; signal?: AbortSignal }) {
+    options?: { manual?: boolean; signal?: AbortSignal; confirmRemoval?: (count: number) => boolean }) {
     const session = stageSessionId(), ticket = ++latest;
     const source = useStore.getState().gdriveFolders[projectId];
     const url = '/api/drive/sync?folderId=' + encodeURIComponent(folderId) + (options?.manual ? '&t=' + Date.now() : '');
@@ -44,7 +52,16 @@ export async function syncGDriveFolder(projectId: string, folderId: string,
     const state = useStore.getState();
     if (ticket !== latest || session !== stageSessionId() || options?.signal?.aborted ||
         state.gdriveFolders[projectId] !== source) return null;
+    if (data.incompleteSearch || data.nextPageToken || (data.folder?.id && data.folder.id !== folderId)) {
+        throw new Error('Drive 回傳的清單不完整，保留原播放清單');
+    }
     const { videos, all } = mergeFolder(folderId, data.videos, state.gdriveVideos, state.cues);
+    const nextIds = new Set(videos.map(v => v.driveFileId));
+    const missing = state.gdriveVideos.filter(v => v.folderId === folderId && !nextIds.has(v.driveFileId));
+    if (missing.length) {
+        if (!options?.manual || !options.confirmRemoval) throw new Error('Drive 回傳的檔案減少，先保留上次清單');
+        if (!options.confirmRemoval(missing.length)) return null;
+    }
     const changed = all !== state.gdriveVideos;
     if (changed || source !== folderId) {
         useStore.setState({

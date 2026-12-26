@@ -859,12 +859,21 @@ export const useStore = create<State>()(
                         };
                     });
                     const lights = new Map(cue.lightStates?.map(l => [l.id, l]));
+                    // Old Cues may contain deleted lights. Don't dirty the
+                    // entire lighting field for missing or identical snapshots.
+                    let lightChanged = false;
+                    const nextLights = lights.size ? state.stageLights.map(light => {
+                        const saved = lights.get(light.id);
+                        if (!saved) return light;
+                        if (saved.intensity === light.intensity && saved.enabled === light.enabled &&
+                            saved.color === light.color && saved.position?.every((v,i) => v === light.position[i]) &&
+                            saved.rotation?.every((v,i) => v === light.rotation[i])) return light;
+                        lightChanged = true;
+                        return { ...light, ...saved };
+                    }) : state.stageLights;
                     return {
                         ...(moved ? { stageObjects: objects } : {}),
-                        ...(lights.size ? { stageLights: state.stageLights.map(l => {
-                            const saved = lights.get(l.id);
-                            return saved ? { ...l, ...saved } : l;
-                        }) } : {}),
+                        ...(lightChanged ? { stageLights: nextLights } : {}),
                         activeCueId: id,
                     };
                 });

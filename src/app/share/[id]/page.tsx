@@ -8,9 +8,9 @@ import { ClientGDrivePanel } from '@/components/client/ClientGDrivePanel';
 import { LiveSync } from '@/components/client/LiveSync';
 import { ProjectService } from '@/lib/project-service';
 import { beginStageSession } from '@/lib/stage-project';
-import { useStore, type GDriveVideo } from '@/store/useStore';
+import { useStore } from '@/store/useStore';
 import { ClientPlaylistSidebar } from '@/components/client/ClientPlaylistSidebar';
-import { playGDriveVideo, playR2Video } from '@/lib/client-playback';
+import { playGDriveVideo, playR2Video, shareStart } from '@/lib/client-playback';
 import { AssetLoadingOverlay } from '@/components/ui/AssetLoadingOverlay';
 
 type Load = { key: string; name?: string; error?: string; ready?: boolean; playFirst?: boolean };
@@ -22,7 +22,7 @@ function SharePageContent() {
     const cueId = searchParams.get('cue');
     const playlist = searchParams.get('playlist') === 'gdrive';
     const [attempt, setAttempt] = useState(0);
-    const key = JSON.stringify([projectId, videoId, cueId, attempt]);
+    const key = JSON.stringify([projectId, videoId, cueId, playlist, attempt]);
     const [load, setLoad] = useState<Load>();
 
     useEffect(() => {
@@ -34,11 +34,7 @@ function SharePageContent() {
             if (!data) return setLoad({ key, error: '找不到此專案' });
 
             const base = session.restore(data, 'client');
-            const locked = data.defaultContentId && data.contentTextures?.some(t => t.id === data.defaultContentId);
-            const drive: GDriveVideo[] = data.gdriveVideos || [];
-            const video = videoId
-                ? data.r2Videos?.find(v => v.id === videoId) || drive.find(v => v.id === videoId || v.driveFileId === videoId)
-                : !locked ? data.r2Videos?.[0] || drive[0] : undefined;
+            const { video, playFirst } = shareStart(data, projectId, playlist, videoId, cueId);
             if (videoId && !video) return setLoad({ key, error: '找不到指定的影片' });
             const name = data.name || '未命名專案';
             // Start loading 3D assets while resolving the video, never mount cloud
@@ -59,7 +55,7 @@ function SharePageContent() {
             } else if (cueId) {
                 useStore.getState().applyCue(cueId);
             }
-            if (session.current()) setLoad({ key, name, ready: true, playFirst: !videoId && !locked && !cueId });
+            if (session.current()) setLoad({ key, name, ready: true, playFirst });
         };
         open().catch(error => {
             if (!session.current()) return;
@@ -67,7 +63,7 @@ function SharePageContent() {
             setLoad({ key, error: '載入專案失敗' });
         });
         return session.close;
-    }, [key, projectId, videoId, cueId]);
+    }, [key, projectId, videoId, cueId, playlist]);
 
     if (load?.key !== key) return <AssetLoadingOverlay dataReady={false} projectName="" />;
     if (load.error) {

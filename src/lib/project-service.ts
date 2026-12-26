@@ -1,6 +1,7 @@
 
 import type { Timestamp, WithFieldValue } from 'firebase/firestore';
 import { db } from './firebase';
+import { DEFAULT_SPILL } from './stage-lighting';
 import { collection, addDoc, doc, getDoc, updateDoc, deleteDoc, query, orderBy, getDocs, serverTimestamp } from 'firebase/firestore';
 import type { StageObject, CameraView, ContentTexture, R2Video, SpotLightConfig, StageLight, NullNode, RigControl, StageCue, VideoFolder, GDriveVideo, LedLayout } from '@/store/useStore';
 
@@ -81,6 +82,7 @@ export const ProjectService = {
                 contentTextures: [],
                 activeViewId: null,
                 activeContentId: null,
+                ledSpillIntensity: DEFAULT_SPILL,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
             };

@@ -24,10 +24,25 @@ export function restoreStageProject(data: ProjectState, mode: State['mode']) {
         if (Array.isArray(base[key]) && !Array.isArray(value)) throw new Error('Invalid project field ' + key);
         Object.assign(base, { [key]: value });
     }
+    // Populated documents from the old editor predate the saved spill slider.
+    // New projects get an explicit value on creation. Opening an old one does
+    // not persist this compatibility fallback or overwrite an intentional 0.
+    if (data.ledSpillIntensity === undefined && data.stageObjects?.length) base.ledSpillIntensity = 0.8;
     // Explicitly empty stageLights wins over historical spotlight defaults.
     if (data.stageLights === undefined && data.spotLights?.length) {
+        // The original three untouched work lights were stored as enabled,
+        // but production rendered only stageLights. Keep those fixtures
+        // editable without suddenly lighting a previously dark venue.
+        const defaults = useStore.getInitialState().spotLights;
+        const legacyDefaults = data.spotLights.length === defaults.length && data.spotLights.every((spot, i) => {
+            const ref = defaults[i];
+            return spot.enabled && spot.intensity === ref.intensity && spot.distance === ref.distance &&
+                spot.angle === ref.angle && spot.color === ref.color && spot.castShadow === ref.castShadow &&
+                spot.position?.length === 3 && spot.position.every((v,k) => v === ref.position[k]);
+        });
         base.stageLights = data.spotLights.map((spot, i) => ({
             ...spot, id: 'legacy_spot_' + i, type: 'spot', rotation: [0,0,0], penumbra: .8,
+            enabled: legacyDefaults ? false : spot.enabled,
         }));
     }
     base.mode = mode;

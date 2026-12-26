@@ -2,11 +2,41 @@ import { cancelRigAnimation, useStore, type ContentTexture, type GDriveVideo, ty
 import { resolveGDriveUrl } from './gdrive-direct';
 import { firstTimeline } from './stage-timeline';
 import { stageSessionId } from './stage-project';
+import type { ProjectState } from './project-service';
 
 export type StageMedia = R2Video | GDriveVideo;
 type Options = { autoPlay?: boolean; keepLibrary?: boolean; cueId?: string | null; current?: () => boolean };
 let request = 0;
 export function cancelMediaRequest() { request++; }
+
+// A playlist link asks for the first item in the bound folder. A plain link
+// keeps the project's pinned cover. Explicit video/Cue links take precedence.
+export function shareStart(data: ProjectState, projectId: string, playlist: boolean, videoId: string | null, cueId: string | null) {
+    const locked = !!data.defaultContentId && data.contentTextures?.some(t => t.id === data.defaultContentId);
+    const drive = data.gdriveVideos || [];
+    const playFirst = !!(playlist && data.gdriveFolders?.[projectId] && !videoId && !cueId);
+    let video: StageMedia | undefined;
+    if (videoId) {
+        video = data.r2Videos?.find(v => v.id === videoId && v.r2_url);
+        if (!video) {
+            const item = drive.find(v => v.id === videoId || v.driveFileId === videoId);
+            if (item?.driveFileId && item.filename) video = item;
+            else if (item && !item.driveFileId && 'name' in item && typeof item.name === 'string' &&
+                item.name && /^[\w-]{18,}$/.test(item.id)) {
+                // Early Drive records used the Drive file ID as their only ID.
+                // Resolve only an explicitly requested link, never autoplay a
+                // historic unbound row or change the stored record.
+                video = { ...item, driveFileId: item.id, filename: item.name };
+            }
+        }
+    } else if (!locked && !playFirst) {
+        const r2 = data.r2Videos?.[0];
+        const first = drive[0];
+        if (r2?.r2_url) video = r2;
+        else if (first?.driveFileId && first.filename) video = first;
+    }
+    return { video, playFirst };
+}
 
 export function mediaTexture(video: StageMedia, url: string, original?: ContentTexture): ContentTexture {
     const path = [video.filename, url.split(/[?#]/,1)[0]];
