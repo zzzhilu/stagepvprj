@@ -31,6 +31,7 @@ export class VideoTile extends T.Texture {
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
+const connections = new Set<Listener>();
 let source: T.VideoTexture | null = null;
 let connected: HTMLVideoElement | null = null;
 export function subscribeVideo(listener: Listener) {
@@ -38,6 +39,35 @@ export function subscribeVideo(listener: Listener) {
     return () => { listeners.delete(listener); };
 }
 export function currentVideoTexture() { return source; }
+
+// The selected element can be installed after the playlist has changed or
+// already have its metadata by the time the client control mounts. Observe
+// that same decoder without starting playback or waiting for a frame callback.
+export function watchVideoSize(get: () => HTMLVideoElement | null, report: (w:number,h:number) => void) {
+    let watching: HTMLVideoElement | null = null;
+    const events = ['loadedmetadata','loadeddata','resize'];
+    function measure() {
+        const video = watching;
+        if (video && video === get() && video.videoWidth && video.videoHeight) {
+            report(video.videoWidth,video.videoHeight);
+        }
+    }
+    function attach() {
+        const next = connected && connected === get() ? connected : null;
+        if (watching === next) return;
+        events.forEach(event => watching?.removeEventListener(event,measure));
+        watching = next;
+        events.forEach(event => watching?.addEventListener(event,measure));
+        measure();
+    }
+    connections.add(attach);
+    attach();
+    return () => {
+        connections.delete(attach);
+        events.forEach(event => watching?.removeEventListener(event,measure));
+        watching = null;
+    };
+}
 
 // The take restores both the paused clock and the operator's pose. The
 // decoder will report the same seek again. Treat that frame as already
@@ -81,6 +111,7 @@ export function livePosition(offset: number, playing: boolean, started: number |
 export function connectVideo(video: HTMLVideoElement, invalidate: Listener,
     webKit = typeof navigator !== 'undefined' && isAppleWebKit(navigator.userAgent)) {
     connected = video;
+    connections.forEach(notify => notify());
     let master: StageVideo | null = null;
     const callback: boolean = typeof video.requestVideoFrameCallback === 'function';
     let primed = false;
@@ -146,6 +177,7 @@ export function connectVideo(video: HTMLVideoElement, invalidate: Listener,
         if (connected === video) {
             connected = null;
             source = null;
+            connections.forEach(notify => notify());
             listeners.forEach(notify => notify());
         }
         master?.dispose();

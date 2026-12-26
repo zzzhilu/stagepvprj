@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createMaterial, createPerfectMaterial, MATERIAL_LIBRARY, createMeshLEDAlphaMap, applyMaterialOverrides } from '@/lib/materials';
 import { useMemo, useEffect, useRef, forwardRef, useImperativeHandle, useSyncExternalStore } from 'react';
 import { useStageImage, followImageFrame } from '@/lib/stage-image';
+import { resolveClientLayout } from '@/lib/led-auto';
 import { currentVideoTexture, subscribeVideo, VideoTile } from '@/lib/stage-video';
 import { attachProbe } from '@/lib/probe-material';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
@@ -49,11 +50,7 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
     // LED 排列:有 active 排列且此物件在排列中,依矩形讀大圖(覆蓋預設 repeat/offset)
     // Subscribe to the effective layout only. A UV edit should not rerender
     // other geometry or cause unrelated floor plans to reattach materials.
-    const activeLayout = useStore(s => {
-        if (!usesSignal) return null;
-        const id = s.clientLayoutOverride !== undefined ? s.clientLayoutOverride : s.activeLedLayoutId;
-        return id ? s.ledLayouts.find(l => l.id === id) ?? null : null;
-    });
+    const activeLayout = useStore(s => usesSignal ? resolveClientLayout(s) : null);
     const layoutRect = activeLayout?.rects.find(r => r.objectId === object.id);
     // 有 active 排列時:此 LED 不在排列中(沒被加進畫布)→ 黑屏;在排列中但 enabled=false 也黑屏(相容舊資料)
     const layoutDisabled = !!activeLayout && (!layoutRect || layoutRect.enabled === false);

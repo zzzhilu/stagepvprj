@@ -19,6 +19,7 @@ export interface ProjectState {
     videoFolders?: VideoFolder[];
     gdriveVideos?: GDriveVideo[]; // GDrive videos
     ledLayouts?: LedLayout[]; // LED 排列
+    autoMatchLedLayout?: boolean;
     screenCropRatio?: number;
     clientEditPasswordHash?: string | null;
     liteModeKeepIds?: string[]; // 精簡模式保留模型 // 客戶編輯密碼雜湊 // 螢幕擷取裁切比例
@@ -97,6 +98,7 @@ export const ProjectService = {
                 contentTextures: [],
                 activeViewId: null,
                 activeContentId: null,
+                autoMatchLedLayout: false,
                 ...NEW_PROJECT_LIGHTING,
                 stageLights: [],
                 createdAt: serverTimestamp(),

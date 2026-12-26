@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useStore } from '@/store/useStore';
+import { projectedLayoutOverride } from '@/lib/led-auto';
 
 /**
  * 客戶端 LED 排列切換器(左上角,上傳 icon 右側)。
@@ -13,19 +14,21 @@ import { useStore } from '@/store/useStore';
 export function ClientLayoutSwitcher() {
     const ledLayouts = useStore((s) => s.ledLayouts);
     const activeLedLayoutId = useStore((s) => s.activeLedLayoutId);
-    const clientLayoutOverride = useStore((s) => s.clientLayoutOverride);
+    const clientLayoutOverride = useStore(projectedLayoutOverride);
+    const single = useStore(s => s.cameraStreamActive ? null : s.clientSingleLedLayout);
     const setClientLayoutOverride = useStore((s) => s.setClientLayoutOverride);
 
     const [expanded, setExpanded] = useState(false);
 
     // 沒有任何排列時不顯示此切換器
-    if (ledLayouts.length === 0) return null;
+    if (ledLayouts.length === 0 && !single) return null;
 
     // 當前生效的排列 id
     const effectiveId = clientLayoutOverride !== undefined ? clientLayoutOverride : activeLedLayoutId;
     const currentName =
         clientLayoutOverride === undefined ? '跟隨後台'
         : effectiveId === null ? '預設 UV'
+        : single?.id === effectiveId ? single.name
         : (ledLayouts.find(l => l.id === effectiveId)?.name ?? '排列');
 
     return (
@@ -53,6 +56,10 @@ export function ClientLayoutSwitcher() {
                             onClick={() => setClientLayoutOverride(null)}
                             className={`px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap ${clientLayoutOverride === null ? 'bg-violet-600 text-white' : 'text-gray-300 hover:bg-white/10'}`}
                         >預設 UV</button>
+                        {single && <button type="button" title={single.name}
+                            onClick={() => setClientLayoutOverride(single.id)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] max-w-[160px] shrink-0 truncate ${clientLayoutOverride === single.id ? 'bg-violet-600 text-white' : 'text-gray-300 hover:bg-white/10'}`}
+                        >{single.name}</button>}
                         {ledLayouts.map((l) => (
                             <button
                                 key={l.id}

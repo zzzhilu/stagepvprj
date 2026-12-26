@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { CONCERT_LIGHTS, DEFAULT_SPILL } from '@/lib/stage-lighting';
+import { singleLedLayout } from '@/lib/led-auto';
 import { persist, createJSONStorage, type PersistStorage } from 'zustand/middleware';
 import * as THREE from 'three';
 import { rebaseLinks, rebaseLightLink } from '@/lib/stage-links';
@@ -126,18 +127,23 @@ export interface LedLayoutRect {
     x: number; y: number;   // 矩形左上角(像素,原點左上)
     w: number; h: number;   // 矩形寬高(像素)
     enabled: boolean;       // 此排列中是否啟用;false = 該 LED 黑屏不顯示
+    // Optional export metadata. The renderer reads only the source rectangle.
+    arena?: Omit<import('@/lib/arena').ArenaSlice, 'x' | 'y' | 'w' | 'h' | 'enabled'>;
 }
 export interface LedLayout {
     id: string;
+    manualOnly?: boolean;   // 匯入後僅允許明確指定，不參與檔名或影像尺寸自動配對
     name: string;           // 自由命名:「排列A」
     canvasWidth: number;    // 大圖像素規格
     canvasHeight: number;
     rects: LedLayoutRect[];
+    guideLines?: { x:number[]; y:number[] };
+    outputGuides?: { screen:string; x:number[]; y:number[] }[];
 }
 
 /**
  * 像素矩形 → UV repeat/offset。
- * UV 原點在左下、像素原點在左上,故 Y 需翻轉。
+ * StagePV 使用左上像素原點。已載入的貼圖維持相同的 Y 方向。
  */
 export function rectToUv(rect: { x: number; y: number; w: number; h: number }, canvasW: number, canvasH: number) {
     const rw = canvasW > 0 ? rect.w / canvasW : 1;
@@ -571,8 +577,12 @@ interface State {
     // LED 排列系統
     ledLayouts: LedLayout[];
     activeLedLayoutId: string | null;
+    autoMatchLedLayout: boolean;
+    setAutoMatchLedLayout: (enabled: boolean) => void;
     clientLayoutOverride: string | null | undefined; // 客戶端臨時覆蓋(runtime-only,不同步);undefined=未覆蓋跟隨後台,null=強制預設,string=指定排列
-    setClientLayoutOverride: (id: string | null | undefined) => void;
+    clientLayoutRevision: number;
+    clientSingleLedLayout: LedLayout | null;
+    setClientLayoutOverride: (id: string | null | undefined, origin?: 'auto' | 'live') => void;
     addLedLayout: (name: string, canvasWidth: number, canvasHeight: number) => void;
     updateLedLayout: (id: string, patch: Partial<Omit<LedLayout, 'id'>>) => void;
     removeLedLayout: (id: string) => void;
@@ -691,7 +701,10 @@ export const useStore = create<State>()(
             gdriveVideos: [],
             ledLayouts: [],
             activeLedLayoutId: null,
+            autoMatchLedLayout: false,
             clientLayoutOverride: undefined,
+            clientLayoutRevision: 0,
+            clientSingleLedLayout: null,
             objectBounds: {},
             gdriveFolders: {},
             materialSlots: [],
@@ -1385,7 +1398,25 @@ export const useStore = create<State>()(
                 activeLedLayoutId: state.activeLedLayoutId === id ? null : state.activeLedLayoutId,
             })),
             setActiveLedLayout: (id) => set({ activeLedLayoutId: id }),
-            setClientLayoutOverride: (id) => set({ clientLayoutOverride: id }),
+            setAutoMatchLedLayout: (enabled) => set(s => ({
+                autoMatchLedLayout: enabled,
+                ...(!enabled && s.clientSingleLedLayout ? {
+                    clientSingleLedLayout: null,
+                    clientLayoutOverride: s.clientLayoutOverride === s.clientSingleLedLayout.id
+                        ? undefined : s.clientLayoutOverride,
+                } : {}),
+            })),
+            setClientLayoutOverride: (id, origin) => set(s => {
+                const single = s.autoMatchLedLayout && id && !s.ledLayouts.some(l => l.id === id)
+                    ? singleLedLayout(id,s.stageObjects) : null;
+                return {
+                    clientLayoutOverride:id,
+                    // Keep the matched single-screen option available while trying another layout.
+                    clientSingleLedLayout:single ?? (origin ? null : s.clientSingleLedLayout),
+                    // Clicking "default" is a manual decision even if it was already selected.
+                    clientLayoutRevision:s.clientLayoutRevision + (origin === 'auto' ? 0 : 1),
+                };
+            }),
 
             setObjectBounds: (objectId, min, max, local) => set((state) => {
                 const prev = state.objectBounds[objectId];
@@ -1498,6 +1529,7 @@ export const useStore = create<State>()(
                 videoFolders: state.videoFolders, // [NEW]
                 gdriveVideos: state.gdriveVideos,
                 gdriveFolders: state.gdriveFolders,
+                autoMatchLedLayout: state.autoMatchLedLayout,
                 paperFigures: state.paperFigures, // [NEW]
                 floorPlanTextureUrl: state.floorPlanTextureUrl, // [NEW]
                 floorRegistration: state.floorRegistration,
@@ -1541,7 +1573,8 @@ export const useStore = create<State>()(
  */
 const PROJECT_SCOPED_KEYS = [
     'stageObjects', 'views', 'contentTextures', 'activeViewId', 'activeContentId', 'defaultContentId',
-    'cues', 'r2Videos', 'videoFolders', 'gdriveVideos', 'ledLayouts', 'activeLedLayoutId',
+    'cues', 'r2Videos', 'videoFolders', 'gdriveVideos', 'ledLayouts', 'activeLedLayoutId', 'autoMatchLedLayout',
+    'clientLayoutRevision', 'clientSingleLedLayout',
     'screenCropRatio', 'clientEditPasswordHash', 'liteModeKeepIds', 'gdriveFolders', 'floorPlanTextureUrl', 'floorRegistration',
     'ambientIntensity', 'directionalIntensity', 'bloomIntensity', 'bloomThreshold',
     'perfectRenderEnabled', 'envPreset', 'envIntensity', 'contactShadow', 'toneMapping', 'spotLights',

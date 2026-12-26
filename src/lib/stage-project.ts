@@ -6,7 +6,7 @@ type State = ReturnType<typeof useStore.getState>;
 type Field = keyof State & keyof ProjectState;
 const reviewFields = [
     'stageObjects', 'views', 'contentTextures', 'activeViewId', 'activeContentId', 'cues',
-    'r2Videos', 'videoFolders', 'gdriveVideos', 'ledLayouts', 'activeLedLayoutId', 'gdriveFolders',
+    'r2Videos', 'videoFolders', 'gdriveVideos', 'ledLayouts', 'activeLedLayoutId', 'gdriveFolders', 'autoMatchLedLayout',
     'floorPlanTextureUrl', 'ambientIntensity', 'directionalIntensity', 'bloomIntensity', 'bloomThreshold',
     'perfectRenderEnabled', 'envPreset', 'envIntensity', 'contactShadow', 'toneMapping', 'spotLights',
     'reflectionMirror', 'reflectionBlur', 'reflectionMetalness',
@@ -52,6 +52,8 @@ export function restoreStageProject(data: ProjectState, mode: State['mode']) {
             return url === t.file_path ? t : { ...t, file_path: url };
         });
     }
+    // Missing and malformed flags on old documents must keep the existing routing.
+    base.autoMatchLedLayout = data.autoMatchLedLayout === true;
     base.mode = mode;
     base.liteMode = base.liteModeDefault;
     if (mode === 'client' && data.defaultContentId && base.contentTextures?.some(t => t.id === data.defaultContentId)) {

@@ -5,6 +5,7 @@ import { getTimelineVideo } from '@/components/canvas/VideoManager';
 import { livePosition, watchReadyVideo } from './stage-video';
 import { hasMediaTimeline, playGDriveVideo } from './client-playback';
 import { stageSessionId } from './stage-project';
+import { singleLedLayout } from './led-auto';
 import { syncGDriveFolder } from './gdrive-sync';
 import { rigValue } from './rig-utils';
 import { LostLive, publishState, type LiveFrame, type LiveState } from './live-session';
@@ -205,8 +206,9 @@ export function followStage(project: string, report: (text: string) => void, res
             useStore.setState({ liveRigHold: hold, pausedCueId });
         }
         if ((initial || applied?.layoutId !== frame.layoutId) && frame.layoutId !== undefined &&
-            (frame.layoutId === null || s.ledLayouts.some(l => l.id === frame?.layoutId))) {
-            s.setClientLayoutOverride(frame.layoutId);
+            (frame.layoutId === null || s.ledLayouts.some(l => l.id === frame?.layoutId) ||
+             (s.autoMatchLedLayout && singleLedLayout(frame.layoutId,s.stageObjects)))) {
+            s.setClientLayoutOverride(frame.layoutId,'live');
         }
         const seek = initial || applied?.playing !== frame.playing || applied?.offset !== frame.offset ||
             applied?.startedAt?.toMillis?.() !== frame.startedAt?.toMillis?.();

@@ -5,12 +5,36 @@ import { useThree } from '@react-three/fiber';
 type Listener = () => void;
 type Kind = 'image' | 'gif';
 type Feed = {
+    key: string;
     texture: T.Texture | null;
     listeners: Map<Listener, Listener>;
     stop: AbortController;
 };
 const feeds = new Map<string, Feed>();
+type SizeListener = (w:number,h:number) => void;
+const sizeListeners = new Map<string, Set<SizeListener>>();
 const tiles = new WeakMap<T.Texture, Set<T.Texture>>();
+
+function reportSize(texture:T.Texture, report:SizeListener) {
+    const image = texture.image as HTMLImageElement | HTMLCanvasElement;
+    if ('naturalWidth' in image) report(image.naturalWidth,image.naturalHeight);
+    else report(image.width,image.height);
+}
+
+// Passive observation only. An LED owns the texture feed and its lifetime.
+// Checking a layout must not start a second fetch or a second GIF decoder.
+export function watchStageImageSize(url:string, kind:Kind, report:SizeListener) {
+    const key = kind + ':' + url;
+    const group = sizeListeners.get(key) ?? new Set<SizeListener>();
+    sizeListeners.set(key,group);
+    group.add(report);
+    const loaded = feeds.get(key)?.texture;
+    if (loaded) reportSize(loaded,report);
+    return () => {
+        group.delete(report);
+        if (!group.size) sizeListeners.delete(key);
+    };
+}
 
 export function followImageFrame(source: T.Texture | null, tile: T.Texture | null) {
     if (!source || !tile) return;
@@ -109,6 +133,7 @@ function publish(feed: Feed, texture: T.Texture) {
     if (!feed.texture) {
         configure(texture);
         feed.texture = texture;
+        sizeListeners.get(feed.key)?.forEach(report => reportSize(texture,report));
         for (const notify of feed.listeners.keys()) notify();
     }
     for (const invalidate of new Set(feed.listeners.values())) invalidate();
@@ -184,7 +209,7 @@ async function animate(feed: Feed, url: string) {
 }
 
 function open(key: string, url: string, kind: Kind): Feed {
-    const feed: Feed = { listeners: new Map(), texture: null, stop: new AbortController() };
+    const feed: Feed = { key, listeners: new Map(), texture: null, stop: new AbortController() };
     feeds.set(key, feed);
     if (kind === 'image') {
         new T.TextureLoader().load(url, texture => publish(feed, texture), undefined, () => {
