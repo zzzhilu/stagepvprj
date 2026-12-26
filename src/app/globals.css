@@ -187,6 +187,31 @@ main {
 
 .stage-video-controls, .stage-video-mini { bottom: max(16px, env(safe-area-inset-bottom)); }
 .stage-video-controls input { min-width: 0; }
+.stage-transport > button.stage-record-trigger {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 7px;
+  width: auto; height: 34px; padding: 0 12px; border-radius: 20px;
+  border: 1px solid #ffffff32; background: #ffffff0b; cursor: pointer;
+  color: #e8eaee; font-size: 13px; font-weight: 550;
+}
+.stage-record-trigger i { width: 9px; height: 9px; border-radius: 50%; background: #ff5c64; }
+.stage-transport > button.stage-record-trigger:hover { border-color: #ff646782; background: #ff60641c; }
+@media (max-width: 500px) {
+  .stage-transport > button.stage-record-trigger { width: 31px; height: 31px; padding: 0; }
+  .stage-record-trigger span { display: none; }
+}
+/* Only the WebGL canvas supplies frames. A fixed 16:9 render surface
+   keeps the file dimensions stable when the window is resized. */
+html[data-stage-take], html[data-stage-take] body { background: black !important; overflow: hidden !important; }
+html[data-stage-take], html[data-stage-take] * { cursor: none !important; }
+html[data-stage-take] body * { visibility: hidden !important; pointer-events: none !important; }
+html[data-stage-take] body .stage-recording-viewport {
+  position: fixed !important; width: 1280px !important; height: 720px !important;
+  top: 50% !important; left: 50% !important; z-index: 500 !important;
+  transform: translate(-50%, -50%) scale(var(--stage-movie-scale, 1)); transform-origin: center;
+}
+html[data-stage-take] body .stage-recording-viewport canvas {
+  visibility: visible !important; pointer-events: auto !important; touch-action: none !important;
+}
 .stage-video-mini:focus-visible { outline: 2px solid #8de1c5; outline-offset: 4px; }
 .stage-video-mini > div:last-child { background-color: rgb(255 255 255 / 23%); }
 @media (max-width: 1340px) and (min-height: 541px) {
@@ -282,8 +307,32 @@ main:has(.stage-drive-link) .stage-playlist { top: 104px; }
   .stage-drive-link { top: 84px; right: max(10px, env(safe-area-inset-right)); }
   main:has(.stage-drive-link) .stage-playlist { top: 122px; }
   .stage-client [role="dialog"] input, .stage-view-card input { font-size: 16px; }
-  .stage-live { top: 68px; max-width: calc(100vw - 32px); width: max-content; }
   .stage-live button { flex-shrink: 0; }
+}
+main .stage-live {
+  position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%); z-index: 90; pointer-events: auto;
+  display: flex; align-items: center; gap: 7px; padding: 3px 4px 3px 10px;
+  width: max-content; max-width: calc(100vw - 20px); border-radius: 26px;
+  background: #0d1119ed; color: #fafafa; font-size: 12px; font-weight: 550;
+  box-shadow: 0 2px 13px #0005; border: 1px solid #ffffff2b;
+}
+.stage-live > i { width: 7px; height: 7px; background: #ff575f; border-radius: 50%; }
+.stage-live[data-live="following"] > i { background: #3adfb3; }
+.stage-live[data-live="pausedFollow"] > i { background: #f7b444; }
+.stage-live button { cursor: pointer; border-radius: 18px; min-height: 28px; padding: 4px 10px; background: #ffffff1a; }
+.stage-live button:hover { background: #ffffff31; }
+.stage-live[data-live="off"] button { background: transparent; padding-left: 1px; }
+.stage-live small { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 205px; background: #0d1119de; color: #ffdc89;
+  padding: 4px 8px; border-radius: 8px; text-align: center; line-height: 1.5; }
+@media (max-width: 900px) {
+  main:has(.stage-edit-status) .stage-live { top: max(64px, calc(env(safe-area-inset-top) + 54px)); }
+  .stage-live button { min-height: 33px; }
+}
+@media (max-width: 600px) {
+  main:has(.stage-edit-status) .stage-live { top: max(68px, calc(env(safe-area-inset-top) + 59px)); left: 14px; transform: none; }
+  main:has(.stage-edit-status) .stage-live small { left: 0; transform: none; }
 }
 @media (max-height: 540px) {
   .stage-playlist { bottom: max(12px, env(safe-area-inset-bottom)); }

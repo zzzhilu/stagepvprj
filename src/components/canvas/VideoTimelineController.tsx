@@ -45,7 +45,7 @@ export function VideoTimelineController({ frozen = false }: { frozen?:boolean })
             const time = !state.videoPlaying && cursor?.video===video && cursor.markers===markers ? cursor.time : -1;
             cursor = { video, markers, cues: state.cues, rigs: state.rigs, program, time };
             last.current = cursor;
-            if (program.length) cancelRigAnimation();
+            if (program.length && !(state.liveRole === 'following' && state.liveRigHold)) cancelRigAnimation();
         }
         // A paused iOS decoder can stay in seeking until the next play.
         // Apply the requested pose immediately, then follow decoded time again.
@@ -54,6 +54,12 @@ export function VideoTimelineController({ frozen = false }: { frozen?:boolean })
         cursor.time = time;
         const patch = sampleTimeline(cursor.program, state, cursor.time);
         if (patch) {
+            // A paused presenter may have adjusted the lift after seeking.
+            // Late decoders must not overwrite that explicit pose on join.
+            if (state.liveRole === 'following' && state.liveRigHold) {
+                delete patch.rigValues;
+                if (!patch.stageObjects && !patch.stageLights) return;
+            }
             applyTimelineFrame(patch);
             invalidate();
         }

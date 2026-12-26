@@ -4,6 +4,7 @@ import Hls from 'hls.js';
 import { useFrame, useThree } from '@react-three/fiber';
 import { connectVideo, currentVideoTexture } from '@/lib/stage-video';
 import { isAppleWebKit, isMobileDevice } from '@/lib/device';
+import { disposeMovieAudio } from '@/lib/recording-audio';
 
 // Global video element that can be accessed by both the renderer and controls
 export let globalVideoElement: HTMLVideoElement | null = null;
@@ -29,7 +30,7 @@ export function getTimelineVideo(id: string, url: string) {
 function playCurrent(video: HTMLVideoElement) {
     const allowed = () => {
         const state = useStore.getState();
-        return state.videoPlaying && !state.cameraStreamActive && owner?.video === video &&
+        return state.videoPlaying && !state.isRecordingMode && !state.cameraStreamActive && owner?.video === video &&
             owner.id === state.activeContentId && globalVideoElement === video;
     };
     if (!allowed() || !video.paused) return;
@@ -224,8 +225,7 @@ export function VideoManager() {
             }
         } else {
             // Non-HLS video (MP4, etc.)
-            // Wait for canplay before attempting playback — critical for proxy-streamed
-            // GDrive URLs that need time to fetch initial metadata.
+            // Drive readers may need a range request before the first frame.
             video.addEventListener('canplay', attemptPlay, { once: true });
             video.src = videoUrl;
         }
@@ -238,6 +238,7 @@ export function VideoManager() {
             if (videoRef.current === video) videoRef.current = null;
             if (globalVideoElement === video) globalVideoElement = null;
             if (owner?.video === video) owner = null;
+            disposeMovieAudio(video);
             firstSeek.delete(video);
             video.removeEventListener('loadeddata', firstFrame);
             video.removeEventListener('playing', firstFrame);
@@ -296,7 +297,7 @@ export function VideoManager() {
 
     // Handle play/pause (only for content videos, not camera)
     useEffect(() => {
-        if (!videoRef.current || cameraStreamActive) return;
+        if (!videoRef.current || cameraStreamActive || useStore.getState().isRecordingMode) return;
 
         const video = videoRef.current;
         video.volume = videoVolume;
@@ -308,7 +309,7 @@ export function VideoManager() {
     // Global interaction listener: unmute video if it was forcefully muted by browser policy
     useEffect(() => {
         const handleInteraction = () => {
-            if (!cameraStreamActive && videoRef.current && videoRef.current.muted && videoVolume > 0 && videoPlaying) {
+            if (!useStore.getState().isRecordingMode && !cameraStreamActive && videoRef.current && videoRef.current.muted && videoVolume > 0 && videoPlaying) {
                 videoRef.current.muted = false;
                 videoRef.current.volume = videoVolume;
             }

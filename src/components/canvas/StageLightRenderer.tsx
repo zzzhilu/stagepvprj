@@ -51,8 +51,7 @@ const VOL_FRAGMENT = `
 
         // Angle-based intensity using surface normal
         // Surfaces facing the camera are bright, edges facing away are transparent
-        vec3 normal = vec3(vNormal.x, vNormal.y, abs(vNormal.z));
-        float angleIntensity = pow(dot(normal, vec3(0.0, 0.0, 1.0)), anglePower);
+        float angleIntensity = pow(abs(normalize(vNormal).z), anglePower);
         intensity *= angleIntensity;
 
         gl_FragColor = vec4(lightColor, intensity);
@@ -97,7 +96,7 @@ function VolumetricCone({ color, angle, distance, intensity }: {
         if (materialRef.current) {
             materialRef.current.uniforms.lightColor.value.set(color);
             // Tighter attenuation: smaller = faster falloff
-            materialRef.current.uniforms.attenuation.value = coneLength * (0.2 + intensity * 0.04);
+            materialRef.current.uniforms.attenuation.value = Math.max(.01, coneLength * Math.min(1, 0.2 + intensity * 0.04));
             // Higher anglePower = tighter edges
             materialRef.current.uniforms.anglePower.value = Math.max(2.0, 5.0 - intensity * 0.2);
         }
@@ -125,9 +124,9 @@ function VolumetricCone({ color, angle, distance, intensity }: {
 
 // --- Light Type Renderers ---
 
-function SpotLightHelper({ light, isSelected, onClick }: {
-    light: StageLight; isSelected: boolean; onClick: () => void;
-}) {
+type LightProps = { light: StageLight; isSelected: boolean; onClick?: () => void };
+
+function SpotLightHelper({ light, isSelected, onClick }: LightProps) {
     const spotLightRef = useRef<THREE.SpotLight>(null);
     const targetObjRef = useRef<THREE.Object3D>(null);
 
@@ -140,16 +139,17 @@ function SpotLightHelper({ light, isSelected, onClick }: {
 
     return (
         <>
-            {/* Visible cone indicator */}
-            <mesh onClick={(e) => { e.stopPropagation(); onClick(); }}>
-                <coneGeometry args={[0.25, 0.5, 8]} />
-                <meshBasicMaterial
-                    color={light.color}
-                    transparent
-                    opacity={isSelected ? 0.9 : 0.5}
-                    wireframe={!isSelected}
-                />
-            </mesh>
+            {onClick && (
+                <mesh onClick={(e) => { e.stopPropagation(); onClick(); }}>
+                    <coneGeometry args={[0.25, 0.5, 8]} />
+                    <meshBasicMaterial
+                        color={light.color}
+                        transparent
+                        opacity={isSelected ? 0.9 : 0.5}
+                        wireframe={!isSelected}
+                    />
+                </mesh>
+            )}
             {/* Emissive bulb */}
             <mesh position={[0, 0.12, 0]}>
                 <sphereGeometry args={[0.08, 8, 8]} />
@@ -157,7 +157,7 @@ function SpotLightHelper({ light, isSelected, onClick }: {
             </mesh>
 
             {/* Fake Tyndall volumetric cone */}
-            {light.enabled && (
+            {light.enabled && light.intensity > 0 && (
                 <VolumetricCone
                     color={light.color}
                     angle={light.angle ?? 0.5}
@@ -186,27 +186,26 @@ function SpotLightHelper({ light, isSelected, onClick }: {
     );
 }
 
-function PointLightHelper({ light, isSelected, onClick }: {
-    light: StageLight; isSelected: boolean; onClick: () => void;
-}) {
+function PointLightHelper({ light, isSelected, onClick }: LightProps) {
     return (
         <>
-            {/* Visible sphere indicator */}
-            <mesh onClick={(e) => { e.stopPropagation(); onClick(); }}>
-                <sphereGeometry args={[0.2, 12, 12]} />
-                <meshBasicMaterial
-                    color={light.color}
-                    transparent
-                    opacity={isSelected ? 0.9 : 0.5}
-                    wireframe={!isSelected}
-                />
-            </mesh>
-            {/* Glow ring */}
-            <mesh>
-                <ringGeometry args={[0.25, 0.35, 16]} />
-                <meshBasicMaterial color={light.color} transparent opacity={0.3} side={THREE.DoubleSide} />
-            </mesh>
-
+            {onClick && <>
+                {/* Visible sphere indicator */}
+                <mesh onClick={(e) => { e.stopPropagation(); onClick(); }}>
+                    <sphereGeometry args={[0.2, 12, 12]} />
+                    <meshBasicMaterial
+                        color={light.color}
+                        transparent
+                        opacity={isSelected ? 0.9 : 0.5}
+                        wireframe={!isSelected}
+                    />
+                </mesh>
+                {/* Glow ring */}
+                <mesh>
+                    <ringGeometry args={[0.25, 0.35, 16]} />
+                    <meshBasicMaterial color={light.color} transparent opacity={0.3} side={THREE.DoubleSide} />
+                </mesh>
+            </>}
             <pointLight
                 intensity={light.intensity}
                 distance={light.distance ?? 20}
@@ -219,9 +218,7 @@ function PointLightHelper({ light, isSelected, onClick }: {
     );
 }
 
-function RectAreaLightHelper({ light, isSelected, onClick }: {
-    light: StageLight; isSelected: boolean; onClick: () => void;
-}) {
+function RectAreaLightHelper({ light, isSelected, onClick }: LightProps) {
     const w = light.width ?? 2;
     const h = light.height ?? 2;
 
@@ -229,23 +226,22 @@ function RectAreaLightHelper({ light, isSelected, onClick }: {
 
     return (
         <>
-            <mesh onClick={(e) => { e.stopPropagation(); onClick(); }}>
-                <planeGeometry args={[w, h]} />
-                <meshBasicMaterial color={light.color} transparent opacity={isSelected ? 0.6 : 0.3} side={THREE.DoubleSide} />
-            </mesh>
-            <lineSegments>
-                <edgesGeometry args={[new THREE.PlaneGeometry(w, h)]} />
-                <lineBasicMaterial color={light.color} transparent opacity={0.8} />
-            </lineSegments>
-
+            {onClick && <>
+                <mesh onClick={(e) => { e.stopPropagation(); onClick(); }}>
+                    <planeGeometry args={[w, h]} />
+                    <meshBasicMaterial color={light.color} transparent opacity={isSelected ? 0.6 : 0.3} side={THREE.DoubleSide} />
+                </mesh>
+                <lineSegments>
+                    <edgesGeometry args={[new THREE.PlaneGeometry(w, h)]} />
+                    <lineBasicMaterial color={light.color} transparent opacity={0.8} />
+                </lineSegments>
+            </>}
             <rectAreaLight width={w} height={h} intensity={light.intensity} color={light.color} />
         </>
     );
 }
 
-function StripLightHelper({ light, isSelected, onClick }: {
-    light: StageLight; isSelected: boolean; onClick: () => void;
-}) {
+function StripLightHelper({ light, isSelected, onClick }: LightProps) {
     const w = light.width ?? 3;
     const h = 0.1;
 
@@ -253,9 +249,9 @@ function StripLightHelper({ light, isSelected, onClick }: {
 
     return (
         <>
-            <mesh onClick={(e) => { e.stopPropagation(); onClick(); }}>
+            <mesh onClick={onClick ? (e) => { e.stopPropagation(); onClick(); } : undefined}>
                 <boxGeometry args={[w, h, 0.05]} />
-                <meshBasicMaterial color={light.color} transparent opacity={isSelected ? 0.8 : 0.4} />
+                <meshBasicMaterial color={light.color} transparent opacity={onClick && isSelected ? 0.8 : 0.4} />
             </mesh>
 
             <rectAreaLight width={w} height={h} intensity={light.intensity} color={light.color} />
@@ -270,10 +266,10 @@ type Targets = { models: Map<string, THREE.Group> };
 function StageLightInstance({ light, models }: Targets & { light: StageLight }) {
     const [target, setTarget] = useState<THREE.Group | null>(null);
     const [origin] = useState(() => new THREE.Vector3());
-    const admin = useStore(s => s.mode === 'admin' && s.gizmoEnabled);
+    const admin = useStore(s => s.mode === 'admin' && s.gizmoEnabled && !s.isRecordingMode);
     const isSelected = useStore(s => s.selectedLightId === light.id);
     const mode = useStore(s => s.transformMode === 'rotate' ? 'rotate' : 'translate');
-    const select = () => { if (admin) useStore.getState().setSelectedLight(light.id); };
+    const select = () => useStore.getState().setSelectedLight(light.id);
 
     // Read the rendered pose after the Null and object rigs, including eased
     // movement and mirrored parents. No frame-by-frame store updates.
@@ -291,7 +287,8 @@ function StageLightInstance({ light, models }: Targets & { light: StageLight }) 
             : { position: lightPosition(target.position.toArray(), origin, -1) });
     }
 
-    const props = { light, isSelected, onClick: select };
+    // Keep practical strip lights and beams, but never draw pick targets over a client camera.
+    const props = { light, isSelected, onClick: admin ? select : undefined };
     return (
         <>
             <group ref={setTarget} position={light.position} rotation={light.rotation}>

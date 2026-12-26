@@ -1,112 +1,106 @@
 import { db } from './firebase';
-import { doc, setDoc, updateDoc, onSnapshot, serverTimestamp, deleteField, Timestamp } from 'firebase/firestore';
+import {
+    doc, updateDoc, onSnapshot, runTransaction, serverTimestamp, deleteField, type Timestamp,
+} from 'firebase/firestore';
 
-/**
- * 觀看者模式(直播)同步層。
- *
- * 原理:同步「狀態」而非畫面 —— 每台裝置各自載入場景與影片(GDrive),
- * 這裡只傳遞 cue / 影片 / 播放位置(每次操作幾十 bytes),非視訊串流。
- * 進度以「起播的伺服器時間戳 + 起播偏移」推算,中途加入者自動對齊。
- */
+export interface LiveFrame {
+    cueId: string | null;
+    videoId: string | null;
+    driveFileId?: string | null;
+    layoutId?: string | null;
+    rigValues?: Record<string, number>;
+    playing: boolean;
+    offset: number;
+}
 
-export interface LiveState {
+export interface LiveState extends LiveFrame {
     live: boolean;
     broadcasterId: string;
-    cueId: string | null;
-    videoId: string | null;       // gdriveVideos 的穩定 id(絕不用本機 blob URL)
-    playing: boolean;
-    /** 起播時的伺服器時間戳;推算目前進度 = offset + (now - startedAt) */
     startedAt: Timestamp | null;
-    /** 起播時影片的 currentTime(秒) */
-    offset: number;
     updatedAt?: Timestamp;
-    /** 觀看者心跳:clientId → 最後報到時間(60 秒內視為在線) */
+    lease?: number;
     viewers?: Record<string, Timestamp>;
 }
 
 const sessionRef = (projectId: string) => doc(db, 'live_sessions', projectId);
+export const LEASE_MS = 90_000;
 
-/** 裝置隨機 id(分辨自己是否為 broadcaster;存 sessionStorage 供刷新後延續) */
+export function isLive(s: LiveState | null, now = Date.now()): s is LiveState {
+    if (!s?.live || !s.broadcasterId) return false;
+    const last = s.updatedAt?.toMillis?.();
+    // Recognize old senders without giving abandoned rooms an unlimited life.
+    return last == null || now - last < (s.lease === 1 ? LEASE_MS : 6 * 3600_000);
+}
+
+// Duplicated tabs can inherit a copy of sessionStorage. Only a true reload
+// can reuse a presenter ID. This ID distinguishes windows, not authentication.
+let instance: string | undefined;
 export function getClientId(): string {
-    const KEY = 'stagepv_live_client_id';
+    if (instance) return instance;
+    const key = 'stagepv_live_client_id';
+    if (typeof window === 'undefined') return 'ssr';
+    const fresh = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
     try {
-        let id = sessionStorage.getItem(KEY);
-        if (!id) {
-            id = Math.random().toString(36).slice(2, 10);
-            sessionStorage.setItem(KEY, id);
-        }
-        return id;
+        const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+        const previous = nav?.type === 'reload' && sessionStorage.getItem(key);
+        instance = previous && /^[\w-]{8,64}$/.test(previous) ? previous : fresh();
+        sessionStorage.setItem(key, instance);
     } catch {
-        return Math.random().toString(36).slice(2, 10);
+        instance ??= fresh();
     }
+    return instance;
 }
 
-export async function startLive(projectId: string, broadcasterId: string) {
-    await setDoc(sessionRef(projectId), {
-        live: true,
-        broadcasterId,
-        cueId: null,
-        videoId: null,
-        playing: false,
-        startedAt: null,
-        offset: 0,
-        updatedAt: serverTimestamp(),
-        viewers: {},
+export class BusyLive extends Error {}
+export class LostLive extends Error {}
+
+// Atomic ownership also covers late stop/seek writes from an old tab. Send
+// complete small snapshots so a new movie cannot inherit a previous offset.
+export async function startLive(projectId: string, id: string, read: () => LiveFrame) {
+    const ref = sessionRef(projectId);
+    await runTransaction(db, async tx => {
+        const existing = (await tx.get(ref)).data() as LiveState | undefined;
+        if (existing && isLive(existing) && existing.broadcasterId !== id) throw new BusyLive();
+        tx.set(ref, {
+            ...read(), live: true, broadcasterId: id, lease: 1,
+            startedAt: serverTimestamp(), updatedAt: serverTimestamp(), viewers: {},
+        });
     });
 }
 
-export async function endLive(projectId: string) {
-    try {
-        await updateDoc(sessionRef(projectId), { live: false, updatedAt: serverTimestamp() });
-    } catch { /* session doc 不存在時忽略 */ }
-}
-
-/** 操作端發布狀態(每次切 cue / 播放 / 暫停 / seek 呼叫一次) */
-export async function publishState(
-    projectId: string,
-    partial: Partial<Pick<LiveState, 'cueId' | 'videoId' | 'playing' | 'offset'>> & { markStart?: boolean }
-) {
-    const { markStart, ...rest } = partial;
-    await updateDoc(sessionRef(projectId), {
-        ...rest,
-        ...(markStart ? { startedAt: serverTimestamp() } : {}),
-        updatedAt: serverTimestamp(),
+export async function publishState(projectId: string, id: string, read: () => LiveFrame) {
+    const ref = sessionRef(projectId);
+    await runTransaction(db, async tx => {
+        const existing = (await tx.get(ref)).data();
+        if (!existing?.live || existing.broadcasterId !== id) throw new LostLive();
+        tx.update(ref, { ...read(), startedAt: serverTimestamp(), updatedAt: serverTimestamp(), lease: 1 });
     });
 }
 
-/** 觀看端訂閱(回傳取消函數) */
-export function subscribeLive(projectId: string, cb: (s: LiveState | null) => void): () => void {
-    return onSnapshot(sessionRef(projectId), (snap) => {
-        cb(snap.exists() ? (snap.data() as LiveState) : null);
-    }, () => cb(null));
+export async function endLive(projectId: string, id: string) {
+    const ref = sessionRef(projectId);
+    await runTransaction(db, async tx => {
+        const current = (await tx.get(ref)).data();
+        if (current?.live && current.broadcasterId === id) {
+            tx.update(ref, { live: false, playing: false, viewers: {}, updatedAt: serverTimestamp() });
+        }
+    });
 }
 
-/** 觀看者心跳(每 30 秒;離開時清除) */
-export async function viewerHeartbeat(projectId: string, clientId: string) {
-    try {
-        await updateDoc(sessionRef(projectId), { [`viewers.${clientId}`]: serverTimestamp() });
-    } catch { /* session 未建立時忽略 */ }
+export function subscribeLive(projectId: string, cb: (s: LiveState | null) => void, failed: () => void) {
+    return onSnapshot(sessionRef(projectId), snap => {
+        cb(snap.exists() ? snap.data({ serverTimestamps: 'estimate' }) as LiveState : null);
+    }, failed);
 }
 
-export async function viewerLeave(projectId: string, clientId: string) {
-    try {
-        await updateDoc(sessionRef(projectId), { [`viewers.${clientId}`]: deleteField() });
-    } catch { /* ignore */ }
+export async function viewerHeartbeat(projectId: string, id: string) {
+    await updateDoc(sessionRef(projectId), { [`viewers.${id}`]: serverTimestamp() });
 }
 
-/** 60 秒內有心跳的觀看者數 */
-export function countViewers(s: LiveState | null): number {
-    if (!s?.viewers) return 0;
-    const now = Date.now();
-    return Object.values(s.viewers).filter((t) => {
-        const ms = (t as Timestamp)?.toMillis?.() ?? 0;
-        return now - ms < 60_000;
-    }).length;
+export async function viewerLeave(projectId: string, id: string) {
+    await updateDoc(sessionRef(projectId), { [`viewers.${id}`]: deleteField() });
 }
 
-/** 由 startedAt + offset 推算目前應在的播放位置(秒) */
-export function inferPosition(s: LiveState): number {
-    if (!s.playing || !s.startedAt) return s.offset;
-    const elapsed = (Date.now() - s.startedAt.toMillis()) / 1000;
-    return s.offset + Math.max(0, elapsed);
+export function countViewers(s: LiveState | null, now = Date.now()) {
+    return Object.values(s?.viewers ?? {}).filter(t => now - (t?.toMillis?.() ?? 0) < 60_000).length;
 }

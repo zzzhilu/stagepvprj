@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { test, beforeEach } = require('node:test');
 require('./offline-store.cjs');
+process.env.NEXT_PUBLIC_GDRIVE_WORKER_URL = 'https://media.example.invalid';
 global.fetch = () => {throw new Error('Offline test attempted a network request');};
 global.window = global;
 global.localStorage = {getItem:()=>null,setItem:()=>{},removeItem:()=>{}};

@@ -44,10 +44,10 @@ export function LayoutAutoSwitcher() {
         if (!activeContentId) return;
         // getState 讀取,觸發時機僅由「播放內容切換」控制
         const st = useStore.getState();
-        if (st.ledLayouts.length === 0) return; // 專案沒有排列 → 不干預
+        if (st.ledLayouts.length === 0 || st.liveRole === 'following') return;
 
         // 優先級 1:後台手動指定(覆蓋檔名偵測,用於修正客戶命名錯誤)
-        const gv = st.gdriveVideos.find((v: any) => v.id === activeContentId);
+        const gv = st.gdriveVideos.find(v => v.id === activeContentId);
         if (gv?.layoutId) {
             setClientLayoutOverride(gv.layoutId === '__default__' ? null : gv.layoutId);
             return;

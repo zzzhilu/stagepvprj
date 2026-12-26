@@ -14,6 +14,7 @@ export function ClientPlaylistSidebar({ projectId, playFirst = true }: { project
     const [isSyncing, setIsSyncing] = useState(false);
     const [lastSync, setLastSync] = useState<number | null>(null);
     const [stale, setStale] = useState(false);
+    const [playError, setPlayError] = useState(false);
     
     // 從 store 取得專案的影片清單與相關函式
     const gdriveVideos = useStore(state => state.gdriveVideos);
@@ -34,9 +35,14 @@ export function ClientPlaylistSidebar({ projectId, playFirst = true }: { project
 
     const handleVideoSelect = useCallback(async (video: GDriveVideo) => {
         selected.current = true;
+        const state = useStore.getState();
+        if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
+        setPlayError(false);
         setLoadingIds(prev => new Set(prev).add(video.id));
         try {
             await playGDriveVideo(video);
+        } catch {
+            setPlayError(true);
         } finally {
             setLoadingIds(prev => {
                 const next = new Set(prev);
@@ -135,6 +141,9 @@ export function ClientPlaylistSidebar({ projectId, playFirst = true }: { project
                         </svg>
                     </button>
                 </div>
+                {playError && <div role="alert" className="px-3 py-2 text-xs text-amber-200 bg-amber-950/80">
+                    Drive 串流服務目前無法使用，請稍後重試。
+                </div>}
                 {stale && <div role="status" className="px-3 py-2 text-xs text-amber-200 bg-amber-950/80">
                     無法確認完整清單，保留上次內容。可點右上角重試。
                 </div>}

@@ -11,6 +11,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ClientToolbar } from '@/components/client/ClientToolbar';
 import { DrawingOverlay } from '@/components/client/DrawingOverlay';
 import { ClientEditGate } from '@/components/client/ClientEditGate';
+import { LiveSync } from '@/components/client/LiveSync';
 import { LayoutAutoSwitcher } from '@/components/client/LayoutAutoSwitcher';
 import { InAppBrowserNotice } from '@/components/client/InAppBrowserNotice';
 import { useEditorProject } from '@/hooks/useEditorProject';
@@ -133,6 +134,7 @@ export default function VideoProgressEditorPage() {
 
             {/* 客戶編輯模式:右上齒輪(第二層密碼) */}
             <ClientEditGate projectId={projectId} />
+            <LiveSync projectId={projectId} />
             {/* 檔名自動切換 UV 排列 */}
             <LayoutAutoSwitcher />
             {/* App 內建瀏覽器偵測提示 */}

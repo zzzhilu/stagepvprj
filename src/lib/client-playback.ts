@@ -112,12 +112,7 @@ export async function playGDriveVideo(video: GDriveVideo, options: Options = {})
     const id = ++request;
     const session = stageSessionId();
     const current = useStore.getState().activeContentId;
-    let url: string;
-    try {
-        url = await resolveGDriveUrl(video.driveFileId);
-    } catch {
-        url = '/api/drive/stream/' + encodeURIComponent(video.driveFileId);
-    }
+    const url = await resolveGDriveUrl(video.driveFileId);
     if (id !== request || session !== stageSessionId() || current !== useStore.getState().activeContentId ||
         options.current?.() === false) return null;
     return activate(video, url, options);

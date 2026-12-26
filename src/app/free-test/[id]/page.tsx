@@ -13,6 +13,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ClientUploader } from '@/components/client/ClientUploader';
 import { ClientLayoutSwitcher } from '@/components/client/ClientLayoutSwitcher';
 import { ClientEditGate } from '@/components/client/ClientEditGate';
+import { LiveSync } from '@/components/client/LiveSync';
 import { LayoutAutoSwitcher } from '@/components/client/LayoutAutoSwitcher';
 import { ObjectHoverTooltip } from '@/components/admin/ObjectHoverTooltip';
 import { ClientToolbar } from '@/components/client/ClientToolbar';
@@ -157,6 +158,7 @@ function ProjectEditorContent() {
             {isShareMode && <div data-ui-element><ClientLayoutSwitcher /></div>}
             {isShareMode && <div data-ui-element><ClientEditGate projectId={projectId} /></div>}
             {isShareMode && <LayoutAutoSwitcher />}
+            {isShareMode && <LiveSync projectId={projectId} />}
 
             {/* 後台:模型懸停名稱提示 */}
             {!isShareMode && <ObjectHoverTooltip />}

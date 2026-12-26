@@ -82,7 +82,11 @@ export function BottomLeftPanel({ defaultCollapsed = false }: BottomLeftPanelPro
                                         ) : (
                                         <button
                                             key={cue.id}
-                                            onClick={() => applyCue(cue.id)}
+                                    onClick={() => {
+                                        const state = useStore.getState();
+                                        if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
+                                        applyCue(cue.id);
+                                    }}
                                             onDoubleClick={(e) => {
                                                 if (!clientEditMode) return;
                                                 e.stopPropagation();

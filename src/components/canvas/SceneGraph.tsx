@@ -3,6 +3,7 @@ import { useStore } from '@/store/useStore';
 import { StageModels } from './StageModels';
 import { DrawingOverlay } from './DrawingOverlay';
 import { fitFov } from '@/lib/design/framing';
+import { registerStageCamera } from '@/lib/recording-shot';
 import { pickRenderer } from './pick-renderer';
 import { isDeck } from '@/lib/stage-kit';
 import { PaperFigureRenderer } from './PaperFigureRenderer';
@@ -323,11 +324,38 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
     } | null>(null);
 
     const activeCamera = views.find(v => v.id === activeViewId)?.camera;
+    const output = useThree(s => s.gl.domElement);
+    const recording = useStore(s => s.isRecordingMode);
+    useEffect(() => {
+        if (plot) return;
+        return registerStageCamera(output, {
+            read: () => {
+                const c = cameraRef.current, controls = controlsRef.current;
+                return c && controls ? { position: c.position.toArray(), target: controls.target.toArray(), fov: c.fov } : null;
+            },
+            place: shot => {
+                const c = cameraRef.current, controls = controlsRef.current;
+                if (!c || !controls) return;
+                animationRef.current = null;
+                // Drain residual orbit damping before setting a precise frame.
+                const damping = controls.enableDamping;
+                controls.enableDamping = false;
+                controls.update();
+                c.position.fromArray(shot.position);
+                controls.target.fromArray(shot.target);
+                c.fov = shot.fov;
+                c.updateProjectionMatrix();
+                controls.update();
+                controls.enableDamping = damping;
+                requestFrame();
+            },
+        });
+    }, [output, plot, requestFrame]);
     const targetFov = useThree(s => activeCamera
         ? fitFov(activeCamera.fov, s.size.width / s.size.height, activeCamera.frameAspect) : undefined);
     // Initialize camera animation when view changes
     useEffect(() => {
-        if (!activeViewId || !controlsRef.current || !cameraRef.current) return;
+        if (useStore.getState().isRecordingMode || !activeViewId || !controlsRef.current || !cameraRef.current) return;
 
         const view = views.find(v => v.id === activeViewId);
         if (!view) return;
@@ -416,7 +444,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
             {/* 3D 機位模型(導播參考) */}
             <PlanarMirror />
             <LedSpillLight />
-            {!plot && <CameraMarkers />}
+            {!plot && !recording && <CameraMarkers />}
 
             <PerspectiveCamera
                 ref={cameraRef}
@@ -445,14 +473,14 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
                 enableDamping={true}
                 onStart={() => {
                     // Clear active view when user starts interacting with camera
-                    if (activeViewId) {
+                    if (activeViewId && !recording) {
                         setActiveView(null);
                     }
                 }}
             />}
 
             {/* Walk Mode Controller — always mounted so WASD auto-enter works */}
-            {!plot && <WalkModeController />}
+            {!plot && !recording && <WalkModeController />}
 
             {/* Helper component to capture camera state when triggered from Admin UI */}
             <CameraCapture controlsRef={controlsRef} />
@@ -466,7 +494,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
             <PaperFigureRenderer />
 
             {/* 3D Measurement Overlay */}
-            <MeasurementScene />
+            {!recording && <MeasurementScene />}
 
             {/* Enhanced lighting for better model visibility */}
             {/* 完美渲染另有環境光 IBL,直接光按補償係數降低,避免同一組數值在兩模式亮度落差 */}
@@ -498,7 +526,7 @@ export function SceneGraph({ mobile, plot }: { mobile: boolean; plot?:React.Reac
             {/* Stage Light System - dynamic lights only in Perfect Render */}
             <StageLightRenderer models={models} />
             <StageModels envMap={realtimeEnvMap} models={models} plotting={!!plot} rendererFor={pickRenderer} />
-            <DrawingOverlay />
+            {!recording && <DrawingOverlay />}
 
             {/* Ground plane - simple dark surface */}
             <mesh userData={{ isStageSurface: true }} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>

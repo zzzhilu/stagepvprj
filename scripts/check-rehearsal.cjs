@@ -1,0 +1,169 @@
+// Synthetic data only. Launch with node scripts/check-rehearsal.cjs.
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+require('./offline-store.cjs');
+const worker = 'https://media.example.invalid';
+process.env.NEXT_PUBLIC_GDRIVE_WORKER_URL = worker;
+global.fetch = () => { throw new Error('A rehearsal unit test attempted a network request'); };
+global.window = global;
+global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+// The frame reader is pure. Never start Firebase or a video decoder in Node.
+require.extensions['.tsx'] = () => { throw new Error('Attempted to mount a component'); };
+for (const target of ['../src/lib/firebase.ts','../src/components/canvas/VideoManager.tsx']) {
+    const filename = require.resolve(target);
+    require.cache[filename] = { id: filename, filename, loaded: true, exports: {} };
+}
+
+const {driveStreamUrl, restoreDriveSource, resolveGDriveUrl} = require('../src/lib/gdrive-direct.ts');
+const {GET, OPTIONS} = require('../src/app/api/drive/stream/[fileId]/route.ts');
+const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/recording-shot.ts');
+const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
+const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
+const {livePosition} = require('../src/lib/stage-video.ts');
+const {isLive, countViewers, LEASE_MS} = require('../src/lib/live-session.ts');
+
+test('Drive playlist and saved URLs bypass the app while unrelated providers are untouched', async () => {
+    const path = '/api/drive/stream/F_id-10';
+    const stream = worker+'/stream/F_id-10';
+    assert.equal(await resolveGDriveUrl('F_id-10'), stream);
+    assert.equal(driveStreamUrl('F_id-10', worker+'/v2/'), worker+'/v2/stream/F_id-10');
+    for (const saved of [path, 'https://stagepv.toolbox.zzzhi.art'+path+'?v=1',
+        'https://stagepv1.vercel.app'+path+'/', '/api/drive/proxy?fileId=F_id-10']) {
+        assert.equal(restoreDriveSource(saved), stream);
+    }
+    for (const other of [stream,'https://storage.example.invalid'+path,'/api/drive/sync?folderId=A','/upload/a.mp4']) {
+        assert.equal(restoreDriveSource(other), other);
+    }
+    for (const base of ['', '/api', 'https://stagepv.toolbox.zzzhi.art','https://example.vercel.app',
+        'http://media.example.invalid','https://media.example.invalid/?a=1']) {
+        assert.equal(driveStreamUrl('A',base), null);
+    }
+    await assert.rejects(resolveGDriveUrl('a/b'));
+});
+
+test('legacy byte ranges only get a bodyless redirect, with no server-side download', async () => {
+    const request = new Request('https://app.example.invalid/api/drive/stream/A',{headers:{Range:'bytes=1-20'}});
+    const legacy = fileId => GET(request, {params:Promise.resolve({fileId})});
+    const r = await legacy('A');
+    assert.equal(r.status,307);
+    assert.equal(r.headers.get('location'),worker+'/stream/A');
+    assert.equal(r.body,null);
+    assert.equal((await legacy('bad/../id')).status,400);
+    assert.equal(OPTIONS().status,204);
+});
+
+const media = {id:'D',driveFileId:'file_1',filename:'first.mp4'};
+const host = {
+    activeContentId:'D', activeCueId:'open', clientLayoutOverride:undefined, activeLedLayoutId:'pair',
+    gdriveVideos:[media], videoPlaying:true, rigs:[{id:'lift',type:'translation',min:0,max:2,defaultValue:1}],
+    rigValues:{lift:3,unknown:7}, cameraPosition:[2,4,8], videoVolume:.6, contentTextures:[{file_path:worker}],
+};
+const video = {readyState:4, paused:false, ended:false, currentTime:2.35};
+
+test('the wire frame only shares stage values, never the camera, device settings or URLs', () => {
+    assert.deepEqual(stageFrame(host,video),{
+        videoId:'D',driveFileId:'file_1',cueId:'open',layoutId:'pair',playing:true,offset:2.35,rigValues:{lift:2},
+    });
+    assert.equal(stageFrame({...host,clientLayoutOverride:null},video).layoutId,null);
+    assert.equal(stageFrame(host,{...video,paused:true}).playing,false);
+    assert.equal(stageFrame(host,{...video,readyState:1}).playing,false);
+    assert.equal(stageFrame(host,{...video,ended:true}).playing,false);
+    const unrelated = stageFrame({...host,activeContentId:'local-only'},video);
+    assert.equal(unrelated.playing,false);
+    assert.equal(unrelated.videoId,null);
+    assert.equal(unrelated.offset,0);
+});
+
+test('a follower resolves its own Drive entry, including older IDs, and refuses a mismatched file', () => {
+    const frame = stageFrame(host,video);
+    const local = {...media,id:'D2'};
+    const guest = {gdriveVideos:[{...media,driveFileId:'unrelated'}, local]};
+    assert.equal(localDrive(guest,frame),local);
+    assert.equal(localDrive(guest,{...frame,driveFileId:'unknown'}),undefined);
+    assert.equal(localDrive(host,{...frame,driveFileId:undefined}),media);
+    assert.equal(localDrive(host,{...frame,videoId:null}),undefined);
+});
+
+test('live offsets, viewer counts and the owner lease age independently', () => {
+    const stamp = ms => ({toMillis:()=>ms});
+    const s = {live:true,lease:1,broadcasterId:'presenter',updatedAt:stamp(1000),viewers:{a:stamp(1000),b:stamp(69000)}};
+    assert.equal(isLive(s,1000+LEASE_MS-1),true);
+    assert.equal(isLive(s,1000+LEASE_MS),false);
+    assert.equal(isLive({...s,live:false},70000),false);
+    assert.equal(countViewers(s,70000),1);
+    assert.equal(livePosition(9.5,true,1000,10,2750),1.25);
+    assert.equal(livePosition(9.5,false,1000,10,2750),9.5);
+    assert.equal(livePosition(16,false,null,10,5000),10);
+});
+
+const current = {position:[20,6,3],target:[0,3,-2],fov:42};
+const front = {position:[0,5,22],target:[0,5,-18],fov:49};
+const side = {id:'side',name:'右側',camera:current};
+test('automatic, named, current and explicit shots have distinct semantics', () => {
+    const state = {views:[side,{id:'front',name:'正面',camera:front}],stageObjects:[],objectBounds:{}};
+    assert.deepEqual(recordingShot(state,'front',current),front);
+    assert.deepEqual(recordingShot(state,'current',current),current);
+    assert.deepEqual(recordingShot(state,'view:side',current),current);
+    state.views[1].camera = {...front,frameAspect:2.4};
+    assert.ok(recordingShot(state,'front',current).fov>front.fov);
+    state.views[1]={id:'main',name:'主鏡',camera:{...front,position:[1,5,22]}};
+    assert.deepEqual(recordingShot(state,'front',current),front);
+});
+
+test('an old project with only side views frames its deck and LED, ignoring the venue and floor plan', () => {
+    const big = {min:[-200,-50,-200],max:[200,160,200]};
+    const stageObjects = ['venues','floor_plan','stage','moving_LED'].map((type,id)=>({id,type,model_path:'stage.glb'}));
+    const box = {0:big,1:big,2:{min:[-12,0,-20],max:[12,1,-6]},3:{min:[-8,1,-18],max:[8,11,-18]}};
+    const shot = recordingShot({views:[side],stageObjects,objectBounds:box},'front',current);
+    assert.deepEqual(shot.target,[0,5.5,-13]);
+    assert.equal(shot.position[0],0);
+    assert.ok(shot.position[2]>0 && shot.position[2]<40);
+    assert.ok((shot.position[2]+6)*Math.tan(20*Math.PI/180)*16/9>12);
+});
+
+test('an obsolete camera unmount cannot detach a replacement canvas controller', () => {
+    const key = {}, camera = {};
+    const old = registerStageCamera(key,{});
+    const cleanup = registerStageCamera(key,camera);
+    old();
+    assert.equal(stageCamera(key),camera);
+    cleanup();
+    assert.equal(stageCamera(key),undefined);
+});
+
+test('prefer H.264/AAC, then WebM, and detect a missing recorder', () => {
+    assert.equal(recordingFormat(),null);
+    global.HTMLCanvasElement = class {captureStream(){}};
+    global.MediaRecorder = {isTypeSupported:()=>true};
+    assert.match(recordingFormat().mime,/^video\/mp4;codecs=avc1.*mp4a/);
+    global.MediaRecorder.isTypeSupported = s => s.startsWith('video/webm');
+    assert.match(recordingFormat().mime,/opus/);
+    assert.doesNotMatch(recordingFormat(false).mime,/opus/);
+    global.MediaRecorder.isTypeSupported = () => false;
+    assert.equal(recordingFormat(),null);
+    assert.match(recordingName('01 / main.mp4','mp4'),/^StagePV_01 - main_.*\.mp4$/);
+});
+
+test('download uses the actual MIME type and rejects empty recordings', async () => {
+    const sink = await recordingSink('shot.mp4',{ext:'mp4',mime:'video/mp4'},false);
+    const fail = ()=>assert.fail();
+    await assert.rejects(sink.commit('video/mp4'));
+    for (const text of ['a','b','c']) sink.push(new Blob([text]),fail);
+    const file = await sink.commit('video/webm');
+    assert.equal(file.name,'shot.webm');
+    assert.equal(await file.blob.text(),'abc');
+});
+
+test('direct saves write ordered chunks and abort incomplete outputs', async () => {
+    const log = [];
+    global.showSaveFilePicker = async () => ({name:'chosen.mp4',createWritable: async () => ({
+        async write(b) {log.push(await b.text());}, async close(){log.push('closed');}, async abort(){log.push('aborted');},
+    })});
+    const open = () => recordingSink('out.mp4',{ext:'mp4',mime:'video/mp4;codecs=avc1'},true);
+    const sink = await open();
+    for(const x of ['a','b','c'])sink.push(new Blob([x]),()=>assert.fail());
+    assert.deepEqual(await sink.commit('video/mp4'),{name:'chosen.mp4',size:3});
+    const other = await open();
+    await other.abort();
+    assert.deepEqual(log,['a','b','c','closed','aborted']);
+});

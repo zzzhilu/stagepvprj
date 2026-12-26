@@ -69,6 +69,7 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
     const r2Videos = useStore((state) => state.r2Videos);
     const gdriveVideos = useStore((state) => state.gdriveVideos);
     const isRecordingMode = useStore((state) => state.isRecordingMode);
+    const outputHeight = useStore(s => s.recordingHeight);
     const gizmoEnabled = useStore((state) => state.gizmoEnabled);
     const cameraStreamActive = useStore((state) => state.cameraStreamActive);
     const paperFigureMode = useStore((state) => state.paperFigureMode);
@@ -106,6 +107,8 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
     return (<>
         <Canvas
             key={recovery.attempt}
+            className={isRecordingMode ? 'stage-recording-viewport' : undefined}
+            resize={{ offsetSize: isRecordingMode }}
             gl={{
                 antialias: !isMobile, // 桌機維持 MSAA；手機關閉(SMAA 後處理已涵蓋抗鋸齒,省 backbuffer 記憶體)
                 powerPreference: 'high-performance',
@@ -115,7 +118,7 @@ export default function Scene({ plot }: { plot?: React.ReactNode }) {
             }}
             // Keep backing resolution stable across mode switches. Resizing
             // mid-switch can leave the WebKit compositor with a black surface.
-            dpr={isMobile ? [1, 1.5] : [1, 2]}
+            dpr={isRecordingMode ? outputHeight / 720 : isMobile ? [1, 1.5] : [1, 2]}
             camera={{ position: [0, 5, 10], fov: 50 }}
             style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
             shadows="soft"

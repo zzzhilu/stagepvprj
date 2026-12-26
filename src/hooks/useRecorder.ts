@@ -1,184 +1,253 @@
 'use client';
 
-import { useRef, useCallback } from 'react';
-import { globalVideoElement } from '@/components/canvas/VideoManager';
+import { useCallback, useEffect, useRef } from 'react';
+import { getTimelineVideo } from '@/components/canvas/VideoManager';
+import { useStore, cancelRigAnimation, applyTimelineFrame } from '@/store/useStore';
+import { stageSessionId } from '@/lib/stage-project';
+import { connectMovieAudio, type MovieAudio } from '@/lib/recording-audio';
+import { recordingShot, stageCamera, type RecordingHeight } from '@/lib/recording-shot';
+import { recordingFormat, recordingName, recordingSink, type RecordedFile } from '@/lib/recording-file';
 
-interface RecorderOptions {
-    onRecordingComplete: (blob: Blob, mimeType: string) => void;
-    onRecordingStart?: () => void;
-    onRecordingStop?: () => void;
+interface TakeOptions {
+    canvas: HTMLCanvasElement;
+    height: RecordingHeight;
+    shot: string;
+    direct: boolean;
+    silent: boolean;
 }
 
-// Check which formats are supported and log them
-function getBestMimeType(): { mimeType: string; extension: string } {
-    // Priority order: MP4/H.264 first (most compatible), then WebM
-    const formats = [
-        // MP4 with H.264 - best compatibility
-        { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
-        { mimeType: 'video/mp4;codecs=avc1.42E01E', extension: 'mp4' },
-        { mimeType: 'video/mp4;codecs=avc1', extension: 'mp4' },
-        { mimeType: 'video/mp4', extension: 'mp4' },
-        // WebM with H.264 (Chrome experimental)
-        { mimeType: 'video/webm;codecs=h264', extension: 'mp4' },
-        { mimeType: 'video/x-matroska;codecs=avc1', extension: 'mkv' },
-        // WebM with VP9 (good quality)
-        { mimeType: 'video/webm;codecs=vp9,opus', extension: 'webm' },
-        { mimeType: 'video/webm;codecs=vp9', extension: 'webm' },
-        // WebM with VP8 (fallback)
-        { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm' },
-        { mimeType: 'video/webm;codecs=vp8', extension: 'webm' },
-        { mimeType: 'video/webm', extension: 'webm' },
-    ];
+function abort() { return new DOMException('已取消錄製', 'AbortError'); }
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-    console.log('Checking supported recording formats...');
-
-    for (const format of formats) {
-        const supported = MediaRecorder.isTypeSupported(format.mimeType);
-        console.log(`  ${format.mimeType}: ${supported ? '✅' : '❌'}`);
-        if (supported) {
-            console.log(`Selected format: ${format.mimeType}`);
-            return format;
-        }
+async function record(options: TakeOptions, action: AbortSignal): Promise<RecordedFile> {
+    const { canvas, height } = options;
+    const state = useStore.getState();
+    const clip = state.contentTextures.find(t => t.id === state.activeContentId);
+    const video = clip && getTimelineVideo(clip.id, clip.file_path);
+    const camera = stageCamera(canvas);
+    const original = camera?.read();
+    const session = stageSessionId();
+    if (!clip || !video || state.cameraStreamActive || !Number.isFinite(video.duration) || video.duration <= 0) {
+        throw new Error('正在等待影片長度。請等到播放列顯示片長再開始。');
     }
-
-    // Ultimate fallback
-    console.warn('No preferred format supported, using default');
-    return { mimeType: '', extension: 'webm' };
-}
-
-export function useRecorder(options: RecorderOptions) {
-    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-    const chunksRef = useRef<Blob[]>([]);
-    const isRecordingRef = useRef(false);
-    const audioContextRef = useRef<AudioContext | null>(null);
-
-    const startRecording = useCallback((canvas: HTMLCanvasElement) => {
-        if (isRecordingRef.current) return;
-
-        try {
-            // Get canvas stream (30 fps)
-            const canvasStream = canvas.captureStream(30);
-
-            // Try to get audio from video element
-            let combinedStream: MediaStream;
-
-            if (globalVideoElement) {
-                try {
-                    // Create audio context to capture video audio
-                    const audioContext = new AudioContext();
-                    audioContextRef.current = audioContext;
-                    const source = audioContext.createMediaElementSource(globalVideoElement);
-                    const destination = audioContext.createMediaStreamDestination();
-                    source.connect(destination);
-                    source.connect(audioContext.destination); // Also play through speakers
-
-                    // Combine canvas video with audio
-                    combinedStream = new MediaStream([
-                        ...canvasStream.getVideoTracks(),
-                        ...destination.stream.getAudioTracks()
-                    ]);
-                    console.log('Audio capture enabled');
-                } catch (audioError) {
-                    console.warn('Could not capture audio, recording video only:', audioError);
-                    combinedStream = canvasStream;
-                }
-            } else {
-                combinedStream = canvasStream;
-            }
-
-            // Get best supported format (prioritizing MP4/H.264)
-            const { mimeType, extension } = getBestMimeType();
-
-            const recorderOptions: MediaRecorderOptions = {
-                videoBitsPerSecond: 5000000 // 5 Mbps for better quality
-            };
-
-            if (mimeType) {
-                recorderOptions.mimeType = mimeType;
-            }
-
-            const recorder = new MediaRecorder(combinedStream, recorderOptions);
-            console.log('MediaRecorder created with mimeType:', recorder.mimeType);
-
-            chunksRef.current = [];
-
-            recorder.ondataavailable = (e) => {
-                if (e.data.size > 0) {
-                    chunksRef.current.push(e.data);
-                }
-            };
-
-            recorder.onstop = () => {
-                const actualMimeType = recorder.mimeType || mimeType || 'video/webm';
-                const blob = new Blob(chunksRef.current, { type: actualMimeType });
-                console.log('Recording complete:', blob.size, 'bytes,', actualMimeType);
-
-                // Determine actual extension based on mime type
-                let actualExtension = extension;
-                if (actualMimeType.includes('mp4') || actualMimeType.includes('avc') || actualMimeType.includes('h264')) {
-                    actualExtension = 'mp4';
-                } else if (actualMimeType.includes('webm') || actualMimeType.includes('vp')) {
-                    actualExtension = 'webm';
-                }
-
-                options.onRecordingComplete(blob, actualMimeType);
-                options.onRecordingStop?.();
-                isRecordingRef.current = false;
-
-                // Close audio context
-                if (audioContextRef.current) {
-                    audioContextRef.current.close();
-                    audioContextRef.current = null;
-                }
-            };
-
-            recorder.start(100); // Collect data every 100ms
-            mediaRecorderRef.current = recorder;
-            isRecordingRef.current = true;
-            options.onRecordingStart?.();
-
-        } catch (error) {
-            console.error('Failed to start recording:', error);
-            isRecordingRef.current = false;
-        }
-    }, [options]);
-
-    const stopRecording = useCallback(() => {
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-            mediaRecorderRef.current.stop();
-        }
-    }, []);
-
-    const isRecording = useCallback(() => {
-        return isRecordingRef.current;
-    }, []);
-
-    return {
-        startRecording,
-        stopRecording,
-        isRecording
+    if (!camera || !original || state.isRecordingMode || !state.firstFrameRendered) {
+        throw new Error('舞台還在載入，請稍候再錄製。');
+    }
+    const shot = recordingShot(state, options.shot, original);
+    const duration = video.duration;
+    const previous = { time: video.currentTime, playing: state.videoPlaying && !video.paused,
+        muted: video.muted, volume: video.volume, loop: video.loop, rate: video.playbackRate };
+    const restore = {
+        drawingMode: state.drawingMode, measureMode: state.measureMode, walkMode: state.walkMode,
+        paperFigureMode: state.paperFigureMode, gizmoEnabled: state.gizmoEnabled, selectedObjectId: state.selectedObjectId,
+        selectedLightId: state.selectedLightId, selectedNullId: state.selectedNullId,
+        recordingHeight: state.recordingHeight, isRecordingMode: false,
     };
+    const same = () => stageSessionId() === session && useStore.getState().activeContentId === clip.id &&
+        video === getTimelineVideo(clip.id, clip.file_path);
+    const doc = document.documentElement;
+    const title = document.title;
+    const events = new AbortController();
+    const signal = events.signal;
+    const current = () => same() && canvas.isConnected && !video.error && stageCamera(canvas) === camera;
+    let audio: MovieAudio | undefined;
+    let sink: Awaited<ReturnType<typeof recordingSink>> | undefined;
+    let recorder: MediaRecorder | undefined, stream: MediaStream | undefined;
+    let started = false, complete = false, early = false, armed = false, closed = false;
+    let error: Error | undefined;
+    let finish!: () => void;
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    const stop = (reason?: Error) => {
+        if (reason && !error) error = reason;
+        if (closed) return;
+        closed = true;
+        if (recorder && recorder.state !== 'inactive') recorder.stop();
+        else if (!started) finish();
+    };
+    const fail = () => stop(new Error('影片、音軌或繪圖連線中斷，請檢查來源後再試。'));
+    const check = () => {
+        if (error) throw error;
+        if (action.aborted || closed) throw abort();
+        if (!current()) throw new Error('影片或舞台已更換，這次錄製已取消。');
+    };
+    const requested = () => {
+        if (action.reason === 'save' && started) { early = true; stop(); }
+        else stop(abort());
+    };
+    const fit = () => doc.style.setProperty('--stage-movie-scale', String(Math.min(innerWidth / 1280, innerHeight / 720)));
+    const keyboard = (e: KeyboardEvent) => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.key === 'Escape' || e.code === 'KeyR') {
+            if (started && !e.shiftKey) { early = true; stop(); }
+            else stop(abort());
+        }
+    };
+    const lastFrame = () => {
+        if (!started || closed) return;
+        audio?.hasSignal();
+        document.title = '● ' + Math.floor(100 * video.currentTime / duration) + '% · StagePV 錄製';
+    };
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    function suspend() {
+        if (!started || closed) return;
+        if (recorder?.state === 'recording') recorder.pause();
+        document.title = 'Ⅱ 等待影片 · StagePV';
+        clearTimeout(timeout);
+        if (!document.hidden) timeout = setTimeout(fail, 90000);
+    }
+    function resume() {
+        if (document.hidden || closed) return;
+        clearTimeout(timeout);
+        if (recorder?.state === 'paused') recorder.resume();
+    }
+    const visibility = () => {
+        if (!started || closed) return;
+        if (document.hidden) { suspend(); video.pause(); }
+        else { void video.play().then(resume, fail); }
+    };
+    const stopOnRoute = useStore.subscribe((s, prior) => {
+        if (s.activeContentId !== clip.id || s.cameraStreamActive || stageSessionId() !== session ||
+            (prior.isRecordingMode && !s.isRecordingMode)) stop(abort());
+    });
+    action.addEventListener('abort', requested, { once: true, signal });
+    try {
+        // Prime audio and the native save picker inside the same user gesture.
+        if (!options.silent) {
+            try { audio = connectMovieAudio(video); }
+            catch { throw new Error('無法取得原音。請確認影片能出聲，或改選「只錄畫面」。'); }
+        }
+        const format = recordingFormat(!!audio?.track);
+        if (!format) throw new Error('這個瀏覽器目前無法錄製舞台。');
+        sink = await recordingSink(recordingName(clip.name || '舞台', format.ext), format, options.direct);
+        if (audio) await audio.ready;
+        check();
+        armed = true;
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement) focused.blur();
+        fit();
+        doc.setAttribute('data-stage-take', 'preparing');
+        document.title = '準備錄製 · StagePV';
+        window.addEventListener('resize', fit, { signal });
+        window.addEventListener('keydown', keyboard, { capture: true, signal });
+        window.addEventListener('pagehide', () => stop(abort()), { signal });
+        window.addEventListener('beforeunload', e => {
+            if (started && !closed) { e.preventDefault(); e.returnValue = true; }
+        }, { signal });
+        canvas.addEventListener('webglcontextlost', fail, { signal });
+        video.addEventListener('error', fail, { signal });
+        cancelRigAnimation();
+        if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
+        video.pause();
+        useStore.setState({
+            isRecordingMode: true, recordingHeight: height, videoPlaying: false, videoCurrentTime: 0,
+            drawingMode: false, measureMode: false, walkMode: false, paperFigureMode: false,
+            gizmoEnabled: false, selectedObjectId: null, selectedLightId: null, selectedNullId: null,
+        });
+        video.loop = false;
+        video.playbackRate = 1;
+        if (audio?.viaGraph) { video.muted = false; video.volume = 1; }
+        if (video.currentTime !== 0 || video.ended) video.currentTime = 0;
+        camera.place(shot);
+        // Let the actual postprocessing chain and its mirror/LED passes settle
+        // at the requested resolution and frame 0, before starting the clock.
+        const wait = performance.now();
+        let stable = 0;
+        while (stable < 3) {
+            check();
+            if (performance.now() - wait > 30000) {
+                throw new Error('無法準備起始影格。請確認影片能回到開頭，或改用 720p。');
+            }
+            await delay(35);
+            const ready = !document.hidden && video.readyState >= 2 && !video.seeking && video.currentTime < .08 &&
+                canvas.width === height * 16 / 9 && canvas.height === height;
+            stable = ready ? stable + 1 : 0;
+        }
+        check();
+        stream = canvas.captureStream(30);
+        if (audio?.track) {
+            if (audio.track.readyState !== 'live') throw new Error('來源音軌中斷，請重新載入影片。');
+            stream.addTrack(audio.track);
+        }
+        recorder = new MediaRecorder(stream, {
+            mimeType: format.mime, videoBitsPerSecond: height === 1080 ? 8500000 : 4500000,
+            ...(audio?.track ? { audioBitsPerSecond: 160000 } : {}),
+        });
+        let mime = format.mime;
+        const file = sink;
+        recorder.ondataavailable = e => {
+            if (e.data.type) mime = e.data.type;
+            file.push(e.data, () => stop(new Error('檔案寫入太慢或空間不足，請改用其他磁碟。')));
+        };
+        recorder.onstop = finish;
+        recorder.onerror = fail;
+        video.addEventListener('waiting', suspend, { signal });
+        video.addEventListener('playing', resume, { signal });
+        video.addEventListener('timeupdate', lastFrame, { signal });
+        video.addEventListener('ended', () => { complete = true; stop(); }, { once: true, signal });
+        document.addEventListener('visibilitychange', visibility, { signal });
+        recorder.start(1000);
+        started = true;
+        doc.setAttribute('data-stage-take', 'recording');
+        state.setVideoPlaying(true);
+        void video.play().catch(() => {
+            if (!document.hidden && !closed) stop(new Error('瀏覽器未允許影片播放。請先播放影片，再按錄製。'));
+        });
+        await finished;
+        if (error) throw error;
+        if (!early && !complete) throw new Error('錄製提前中斷，請重新錄製。');
+        const seconds = complete ? duration : video.currentTime;
+        video.pause();
+        state.setVideoPlaying(false);
+        document.title = '儲存錄影 · StagePV';
+        const result = await file.commit(mime);
+        sink = undefined;
+        return { ...result, hasAudio: audio?.hasSignal() ?? false, early, seconds };
+    } finally {
+        events.abort();
+        clearTimeout(timeout);
+        stopOnRoute();
+        if (recorder && recorder.state !== 'inactive') recorder.stop();
+        stream?.getTracks().forEach(track => track.stop());
+        audio?.release();
+        if (armed) {
+            doc.removeAttribute('data-stage-take');
+            doc.style.removeProperty('--stage-movie-scale');
+            document.title = title;
+            if (stageSessionId() === session) {
+                if (same()) {
+                    video.pause();
+                    video.loop = previous.loop;
+                    video.playbackRate = previous.rate;
+                    video.muted = previous.muted;
+                    video.volume = previous.volume;
+                    if (!video.error && video.readyState >= 1) video.currentTime = previous.time;
+                    applyTimelineFrame({ stageObjects: state.stageObjects, stageLights: state.stageLights, rigValues: state.rigValues });
+                    useStore.setState({ ...restore, videoCurrentTime: previous.time, videoPlaying: previous.playing });
+                    if (previous.playing) void video.play().catch(() => { if (same()) state.setVideoPlaying(false); });
+                } else useStore.setState(restore);
+                if (stageCamera(canvas) === camera) camera.place(original);
+                if (state.liveRole === 'following' && useStore.getState().liveRole === 'pausedFollow') {
+                    state.setLiveRole('following');
+                }
+            }
+        }
+        if (sink) await sink.abort();
+    }
 }
 
-export function downloadRecording(blob: Blob, mimeType: string, filename?: string) {
-    // Determine extension from mime type
-    let extension = 'webm';
-    if (mimeType.includes('mp4') || mimeType.includes('avc') || mimeType.includes('h264')) {
-        extension = 'mp4';
-    } else if (mimeType.includes('mkv') || mimeType.includes('matroska')) {
-        extension = 'mkv';
-    }
-
-    const defaultFilename = `recording_${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename || defaultFilename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    console.log('Downloaded:', filename || defaultFilename);
+export function useRecorder() {
+    const active = useRef<AbortController | null>(null);
+    const startRecording = useCallback(async (options: TakeOptions) => {
+        if (active.current) throw new Error('正在錄製中');
+        const job = new AbortController();
+        active.current = job;
+        try { return await record(options, job.signal); }
+        finally { if (active.current === job) active.current = null; }
+    }, []);
+    useEffect(() => () => active.current?.abort(), []);
+    const stopRecording = useCallback(() => active.current?.abort('save'), []);
+    return { startRecording, stopRecording };
 }

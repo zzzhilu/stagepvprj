@@ -3,7 +3,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { EditConflict } from '@/lib/client-edits';
 import { useStore } from '@/store/useStore';
-import { startLive, getClientId } from '@/lib/live-session';
+import { startLive, getClientId, BusyLive, endLive } from '@/lib/live-session';
+import { currentFrame } from '@/lib/live-control';
 import { sha256Hex } from '@/lib/client-auth';
 import { stageSessionId } from '@/lib/stage-project';
 import { ProjectService } from '@/lib/project-service';
@@ -30,6 +31,8 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
     const [pw, setPw] = useState('');
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
+    const [starting, setStarting] = useState(false);
+    const liveRole = useStore(s => s.liveRole);
     const [saved, setSaved] = useState<{ cues: typeof cues; views: typeof views; time: string } | null>(null);
     const savedAt = saved && saved.cues === cues && saved.views === views ? saved.time : null;
 
@@ -46,7 +49,7 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
     }, [clientEditPasswordHash, sessionKey, setClientEditMode]);
 
     // 未設定密碼 → 不顯示入口
-    if (!clientEditPasswordHash) return null;
+    if (!clientEditPasswordHash || liveRole === 'broadcasting') return null;
 
     const handleVerify = async () => {
         const owner = stageSessionId();
@@ -112,20 +115,35 @@ export function ClientEditGate({ projectId }: { projectId: string }) {
                         >{saving ? '儲存中…' : '儲存'}</button>
                         <button
                             onClick={async () => {
-                                // 開播:寫入 session、收起編輯 UI 保持畫面精簡(驗證仍在 session,膠囊可隨時結束回來)
+                                if (starting || !useStore.getState().clientEditMode) return;
                                 const owner = stageSessionId();
-                                await startLive(projectId, getClientId());
-                                if (stageSessionId() !== owner) return;
-                                useStore.getState().setLiveRole('broadcasting');
-                                setClientEditMode(false);
+                                const id = getClientId();
+                                setStarting(true);
+                                try {
+                                    await startLive(projectId, id, () => {
+                                        if (stageSessionId() !== owner || !useStore.getState().clientEditMode) throw new Error('Closed');
+                                        return currentFrame();
+                                    });
+                                    if (stageSessionId() !== owner) {
+                                        await endLive(projectId, id);
+                                        return;
+                                    }
+                                    useStore.getState().setLiveRole('broadcasting');
+                                    setClientEditMode(false);
+                                } catch (error) {
+                                    if (stageSessionId() === owner) alert(error instanceof BusyLive
+                                        ? '已有主控正在直播。可從上方跟隨觀看，或等對方結束直播。'
+                                        : '未啟動直播，請檢查網路和專案權限。');
+                                } finally { setStarting(false); }
                             }}
-                            title="同步你的 cue 與播放狀態給所有開啟此連結的人(觀看者視角自由;僅同步雲端影片)"
+                            disabled={starting}
+                            title="用 Google Drive 同步 LED、播放時間、Cue 與機關，保留每個人的鏡位和音量"
                             className="text-[11px] bg-red-600 hover:bg-red-500 text-white font-semibold px-3 py-1.5 rounded-full"
                         ><span className="flex items-center gap-1.5">
                             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
                                 <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
                                 <path d="M7.8 16.2a6 6 0 010-8.4M16.2 7.8a6 6 0 010 8.4M4.9 19.1a10 10 0 010-14.2M19.1 4.9a10 10 0 010 14.2" />
-                            </svg>直播</span></button>
+                            </svg>{starting ? '連線中' : '直播'}</span></button>
                     </>
                 )}
                 <button

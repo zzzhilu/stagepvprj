@@ -157,10 +157,12 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
                 if (object.material_id === 'emissive') {
                     if (textureMap) {
                         if (perfectRenderEnabled) {
-                            // Perfect mode: slight emissive glow + minimal environment reflection
+                            // Matte LED masks. Area lights must illuminate the band without
+                            // putting sharp white rectangles over dark parts of the movie.
                             return new THREE.MeshPhysicalMaterial({
                                 color: new THREE.Color('#000000'),
-                                roughness: 0.1,
+                                roughness: 0.68,
+                                specularIntensity: 0.1,
                                 metalness: 0.0,
                                 side: THREE.FrontSide,
                                 emissive: new THREE.Color('#ffffff'),
@@ -201,7 +203,8 @@ export const StageObjectRenderer = forwardRef<THREE.Group, {
                         if (perfectRenderEnabled) {
                             return new THREE.MeshPhysicalMaterial({
                                 color: new THREE.Color('#000000'),
-                                roughness: 0.1,
+                                roughness: 0.68,
+                                specularIntensity: 0.1,
                                 metalness: 0.0,
                                 side: THREE.FrontSide,
                                 emissive: new THREE.Color('#ffffff'),

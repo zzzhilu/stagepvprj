@@ -333,6 +333,7 @@ interface State {
     videoCurrentTime: number;
     videoDuration: number;
     isRecordingMode: boolean;
+    recordingHeight: 720 | 1080;
 
     // Editor State [NEW]
     selectedObjectId: string | null;
@@ -536,6 +537,7 @@ interface State {
     clientEditMode: boolean;
     /** 直播角色(runtime-only):off=無 / broadcasting=操作端 / following=跟隨中 / pausedFollow=暫離跟隨 */
     liveRole: 'off' | 'broadcasting' | 'following' | 'pausedFollow';
+    liveRigHold: boolean;
     setLiveRole: (r: 'off' | 'broadcasting' | 'following' | 'pausedFollow') => void;
     setClientEditMode: (on: boolean) => void;
 
@@ -593,6 +595,7 @@ interface State {
 
 // ===== 機關值動畫(cue 切換時平滑過渡)=====
 let rigAnimFrame: number | null = null;
+export function isRigAnimating() { return rigAnimFrame !== null; }
 export function cancelRigAnimation() {
     if (rigAnimFrame !== null && typeof window !== 'undefined') {
         cancelAnimationFrame(rigAnimFrame);
@@ -672,6 +675,7 @@ export const useStore = create<State>()(
             clientEditPasswordHash: null,
             clientEditMode: false,
             liveRole: 'off',
+            liveRigHold: false,
             liteMode: false,
             liteModeDefault: false,
             liteModeKeepIds: [],
@@ -769,6 +773,7 @@ export const useStore = create<State>()(
             videoCurrentTime: 0,
             videoDuration: 0,
             isRecordingMode: false,
+            recordingHeight: 1080,
 
             setMode: (mode) => set({ mode }),
             setIsMobile: (isMobile) => set({ isMobile }),
@@ -1099,6 +1104,7 @@ export const useStore = create<State>()(
                 const state = get();
                 const rig = state.rigs.find(r => r.id === id);
                 if (!rig || !Number.isFinite(value)) return;
+                if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
                 cancelRigAnimation();
                 const v = rigValue(rig, value);
                 if (state.rigValues[id] !== v) set({ rigValues: { ...state.rigValues, [id]: v } });
@@ -1106,7 +1112,7 @@ export const useStore = create<State>()(
 
             resetRigValues: () => {
                 cancelRigAnimation();
-                set({ rigValues: {} });
+                set({ rigValues: {}, ...(get().liveRole === 'following' && { liveRole: 'pausedFollow' as const, liveRigHold: false }) });
             },
 
             animateRigValues: (target, duration = 800) => {
@@ -1308,7 +1314,7 @@ export const useStore = create<State>()(
             setShowCameraModels: (show) => set({ showCameraModels: show }),
             setClientEditPasswordHash: (hash) => set({ clientEditPasswordHash: hash }),
             setClientEditMode: (on) => set({ clientEditMode: on }),
-            setLiveRole: (r) => set({ liveRole: r }),
+            setLiveRole: (r) => set({ liveRole: r, liveRigHold: false }),
             setLiteMode: (on) => set({ liteMode: on }),
             setLiteModeDefault: (on) => set({ liteModeDefault: on }),
             toggleLiteModeKeep: (id) => set((state) => ({
@@ -1530,8 +1536,8 @@ const PROJECT_SCOPED_KEYS = [
     'mainLightAzimuth', 'mainLightElevation', 'perfectLightScale', 'liteModeDefault', 'ledSpillIntensity',
     'reflectionMirror', 'reflectionBlur', 'reflectionMetalness',
     'nulls', 'rigs', 'rigValues', 'activeCueId', 'objectBounds', 'selectedNullId', 'selectedObjectId', 'floorReference',
-    'stageLights', 'paperFigures', 'clientEditMode', 'liveRole', 'showCameraModels',
-    'toolbarExpanded', 'bottomPanelExpanded', 'firstFrameRendered', 'isRecordingMode', 'capturePending',
+    'stageLights', 'paperFigures', 'clientEditMode', 'liveRole', 'liveRigHold', 'showCameraModels',
+    'toolbarExpanded', 'bottomPanelExpanded', 'firstFrameRendered', 'isRecordingMode', 'recordingHeight', 'capturePending',
     'cameraStreamActive', 'cameraInput', 'cameraStreamMode', 'cameraStreamDeviceId', 'cameraStreamError', 'videoCurrentTime', 'videoDuration', 'videoPlaying',
     'paperFigureMode', 'drawingMode', 'walkMode', 'walkMoveInput', 'measureMode', 'hoveredObjectName',
     'selectedLightId', 'liteMode', 'fov', 'renderMode', 'clientLayoutOverride', 'screenCropOverride', 'gizmoEnabled', 'mode',

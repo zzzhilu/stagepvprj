@@ -5,7 +5,12 @@ import { firstTimeline } from '@/lib/stage-timeline';
 import { globalVideoElement, getTimelineVideo, setPlaybackFromControl, seekTimelineVideo } from '../canvas/VideoManager';
 import { currentVideoTexture, subscribeVideo } from '@/lib/stage-video';
 import { useRef, useEffect, useCallback, useState, useSyncExternalStore } from 'react';
-import { useRecorder, downloadRecording } from '@/hooks/useRecorder';
+import dynamic from 'next/dynamic';
+import { isMobileDevice } from '@/lib/device';
+
+const RecordingDialog = dynamic(() => import('./RecordingDialog'), { ssr: false });
+const subscribeDevice = () => () => {};
+const desktop = () => !isMobileDevice();
 
 // Global reference to canvas for recording
 let canvasRef: HTMLCanvasElement | null = null;
@@ -24,7 +29,6 @@ export function VideoControls() {
     const currentMovie = source?.image as (HTMLVideoElement & { webkitAudioDecodedByteCount?: number; mozHasAudio?: boolean }) | undefined;
     const videoCurrentTime = useStore((state) => state.videoCurrentTime);
     const videoDuration = useStore((state) => state.videoDuration);
-    const setVideoPlaying = useStore((state) => state.setVideoPlaying);
     const setVideoVolume = useStore((state) => state.setVideoVolume);
 
     const mode = useStore((state) => state.mode);
@@ -36,16 +40,14 @@ export function VideoControls() {
     const removeTimelineCue = useStore((state) => state.removeTimelineCue);
     const updateTimelineCue = useStore((state) => state.updateTimelineCue);
 
-    const [isRecording, setIsRecording] = useState(false);
-    const [recordingStatus, setRecordingStatus] = useState<string>('');
+    const isRecording = useStore(s => s.isRecordingMode);
+    const onDesktop = useSyncExternalStore(subscribeDevice, desktop, () => false);
+    const [recordMenu, setRecordMenu] = useState(false);
     const [folded, setCollapsed] = useState(false);
-    const collapsed = folded && !isRecording;
+    const collapsed = folded && !isRecording && !recordMenu;
     const playerRef = useRef<HTMLDivElement>(null);
     const [audioUnlocked, setAudioUnlocked] = useState(false);
     const collapseTimerRef = useRef<NodeJS.Timeout | null>(null);
-    const videoEndedHandlerRef = useRef<(() => void) | null>(null);
-    const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
-    const isLongPressingRef = useRef(false);
 
     // Check if there's any video content (support both 'video' and 'r2_video')
     const capturing = useStore(s => s.cameraStreamActive);
@@ -85,7 +87,7 @@ export function VideoControls() {
     const showUnmuteHint = videoPlaying && !audioUnlocked && isVideoActive;
     // --- Click-to-unmute: show hint when video starts playing muted ---
     useEffect(() => {
-        if (videoPlaying && !audioUnlocked && isVideoActive) {
+        if (videoPlaying && !audioUnlocked && isVideoActive && !isRecording) {
 
             const handleUnmute = () => {
                 if (globalVideoElement) {
@@ -110,7 +112,7 @@ export function VideoControls() {
                 document.removeEventListener('touchstart', handleUnmute);
             };
         }
-    }, [videoPlaying, audioUnlocked, isVideoActive, setVideoVolume]);
+    }, [videoPlaying, audioUnlocked, isVideoActive, setVideoVolume, isRecording]);
 
     // --- Auto-collapse logic ---
     const clearCollapseTimer = useCallback(() => {
@@ -128,6 +130,7 @@ export function VideoControls() {
     }, [clearCollapseTimer]);
 
     useEffect(() => useStore.subscribe((s, prev) => {
+        if (s.activeContentId !== prev.activeContentId) setRecordMenu(false);
         if (s.activeContentId !== prev.activeContentId || (!s.videoPlaying && prev.videoPlaying)) setCollapsed(false);
     }), []);
 
@@ -150,151 +153,13 @@ export function VideoControls() {
         }
     }, [videoPlaying, isRecording, startCollapseTimer]);
 
-    // Handle recording complete - direct download
-    const handleRecordingComplete = useCallback((blob: Blob, mimeType: string) => {
-        downloadRecording(blob, mimeType);
-        setRecordingStatus('錄製完成！已下載');
-        setTimeout(() => setRecordingStatus(''), 3000);
-    }, []);
-
-    const { startRecording, stopRecording } = useRecorder({
-        onRecordingComplete: handleRecordingComplete,
-        onRecordingStart: () => {
-            setIsRecording(true);
-            setRecordingStatus('● 錄製中...');
-        },
-        onRecordingStop: () => {
-            setIsRecording(false);
-        }
-    });
-
-    // Start recording with video from beginning
-    const handleStartRecording = useCallback(() => {
-        if (!canvasRef || !globalVideoElement || isRecording) return;
-
-        console.log('Starting recording...');
-
-        // Turn on sound
-        setVideoVolume(1);
-
-        // First pause and reset to beginning
-        globalVideoElement.pause();
-        globalVideoElement.currentTime = 0;
-        globalVideoElement.loop = false; // Disable loop for recording
-
-        // Wait for seek to complete, then start
-        const onSeeked = () => {
-            globalVideoElement!.removeEventListener('seeked', onSeeked);
-
-            console.log('Video reset to beginning, starting recording...');
-
-            // Start recording
-            startRecording(canvasRef!);
-
-            // Set up ended event handler
-            const onEnded = () => {
-                console.log('Video ended, stopping recording...');
-                stopRecording();
-                globalVideoElement!.loop = true; // Restore loop
-                setVideoPlaying(false);
-            };
-
-            // Remove previous handler if exists
-            if (videoEndedHandlerRef.current && globalVideoElement) {
-                globalVideoElement.removeEventListener('ended', videoEndedHandlerRef.current);
-            }
-
-            globalVideoElement!.addEventListener('ended', onEnded);
-            videoEndedHandlerRef.current = onEnded;
-
-            // Start playing
-            globalVideoElement!.play().then(() => {
-                setVideoPlaying(true);
-            }).catch(err => {
-                console.error('Failed to play video:', err);
-            });
-        };
-
-        globalVideoElement.addEventListener('seeked', onSeeked);
-
-        // Fallback if seeked event doesn't fire (video already at 0)
-        if (globalVideoElement.currentTime === 0) {
-            setTimeout(() => {
-                if (!isRecording) {
-                    globalVideoElement!.removeEventListener('seeked', onSeeked);
-                    onSeeked();
-                }
-            }, 100);
-        }
-    }, [isRecording, startRecording, stopRecording, setVideoPlaying, setVideoVolume]);
-
-    // Long press handlers for record button
-    const handleRecordMouseDown = useCallback(() => {
-        if (isRecording) {
-            // If already recording, stop immediately
-            stopRecording();
-            setVideoPlaying(false);
-            if (globalVideoElement) {
-                globalVideoElement.loop = true;
-            }
-            return;
-        }
-
-        isLongPressingRef.current = true;
-        longPressTimerRef.current = setTimeout(() => {
-            if (isLongPressingRef.current) {
-                handleStartRecording();
-            }
-        }, 500); // 0.5 second hold
-    }, [isRecording, stopRecording, setVideoPlaying, handleStartRecording]);
-
-    const handleRecordMouseUp = useCallback(() => {
-        isLongPressingRef.current = false;
-        if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-        }
-    }, []);
-
-    const handleRecordMouseLeave = useCallback(() => {
-        isLongPressingRef.current = false;
-        if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-        }
-    }, []);
-
-    // Handle normal play/pause
     const handlePlayPause = useCallback(() => {
+        if (isRecording) return;
         const state = useStore.getState();
         if (state.liveRole === 'following') state.setLiveRole('pausedFollow');
-        if (isRecording) {
-            // Stop recording if currently recording
-            stopRecording();
-            setVideoPlaying(false);
-            if (globalVideoElement) {
-                globalVideoElement.loop = true;
-            }
-        } else {
-            // Normal play/pause
-            setPlaybackFromControl(!videoPlaying);
-        }
-    }, [isRecording, videoPlaying, stopRecording, setVideoPlaying]);
+        setPlaybackFromControl(!videoPlaying);
+    }, [isRecording, videoPlaying]);
 
-    // Cleanup on unmount
-    useEffect(() => {
-        return () => {
-            if (videoEndedHandlerRef.current && globalVideoElement) {
-                globalVideoElement.removeEventListener('ended', videoEndedHandlerRef.current);
-            }
-            if (longPressTimerRef.current) {
-                clearTimeout(longPressTimerRef.current);
-            }
-            clearCollapseTimer();
-        };
-    }, [clearCollapseTimer]);
-
-    // Hide completely if no videos exist
     // 音軌格式偵測:播放 3 秒後若瀏覽器解不出任何音頻(常見:PCM/AC-3 音軌的 MP4)→ 提示檔案格式問題
     useEffect(() => {
         const v = currentMovie;
@@ -430,13 +295,6 @@ export function VideoControls() {
             onTouchEnd={() => { if (videoPlaying && !isRecording) startCollapseTimer(); }}
         >
             <div className="max-w-4xl mx-auto space-y-3">
-                {/* Recording Status */}
-                {recordingStatus && (
-                    <div className="text-center text-sm font-medium text-red-400 animate-pulse">
-                        {recordingStatus}
-                    </div>
-                )}
-
                 {/* Timeline */}
                 <div className="flex flex-col gap-1">
                     {/* Admin Cue Timeline */}
@@ -529,19 +387,11 @@ export function VideoControls() {
                 <div className="stage-transport flex items-center justify-center gap-4">
                     {/* Play/Pause Button */}
                     <button
-                        aria-label={isRecording ? '停止錄製' : videoPlaying ? '暫停影片' : '播放影片'}
+                        aria-label={videoPlaying ? '暫停影片' : '播放影片'}
                         onClick={handlePlayPause}
-                        className={`w-12 h-12 flex items-center justify-center rounded-full transition-colors ${isRecording
-                            ? 'bg-red-600 hover:bg-red-700'
-                            : 'bg-emerald-600 hover:bg-emerald-700'
-                            }`}
+                        className="w-12 h-12 flex items-center justify-center rounded-full transition-colors bg-emerald-600 hover:bg-emerald-700"
                     >
-                        {isRecording ? (
-                            // Stop icon when recording
-                            <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
-                                <rect x="6" y="6" width="12" height="12" />
-                            </svg>
-                        ) : videoPlaying ? (
+                        {videoPlaying ? (
                             <svg className="w-6 h-6 text-white" fill="currentColor" viewBox="0 0 24 24">
                                 <path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z" />
                             </svg>
@@ -597,6 +447,15 @@ export function VideoControls() {
                             {Math.round(videoVolume * 100)}%
                         </span>
                     </div>
+                    {onDesktop && (
+                        <button type="button" aria-label="錄製舞台" title="錄製舞台影片與原音"
+                            className="stage-record-trigger"
+                            onClick={() => { clearCollapseTimer(); setRecordMenu(true); }}>
+                            <i aria-hidden="true" /><span>錄製</span>
+                        </button>
+                    )}
+                    {onDesktop && recordMenu && <RecordingDialog getCanvas={getCanvasRef}
+                        key={activeContentId} onDismiss={() => { setRecordMenu(false); handleExpand(); }} />}
                     {!isRecording && (
                         <button type="button" aria-label="收合播放列" title="收合播放列"
                             onClick={() => { clearCollapseTimer(); setCollapsed(true); }}

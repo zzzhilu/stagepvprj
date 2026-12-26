@@ -1,4 +1,5 @@
 import type { ProjectState } from './project-service';
+import { restoreDriveSource } from './gdrive-direct';
 import { cancelRigAnimation, getProjectStateDefaults, isSamplingTimeline, previewLocalScene, useStore, type PaperFigure } from '@/store/useStore';
 
 type State = ReturnType<typeof useStore.getState>;
@@ -44,6 +45,12 @@ export function restoreStageProject(data: ProjectState, mode: State['mode']) {
             ...spot, id: 'legacy_spot_' + i, type: 'spot', rotation: [0,0,0], penumbra: .8,
             enabled: legacyDefaults ? false : spot.enabled,
         }));
+    }
+    if (base.contentTextures?.some(t => t.file_path?.includes('/api/drive/'))) {
+        base.contentTextures = base.contentTextures.map(t => {
+            const url = restoreDriveSource(t.file_path);
+            return url === t.file_path ? t : { ...t, file_path: url };
+        });
     }
     base.mode = mode;
     base.liteMode = base.liteModeDefault;
@@ -154,7 +161,8 @@ export function observeProjectEdits({ review, current, write, onError, onSaved, 
         void drain();
     }
     const unsubscribe = useStore.subscribe((state, previous) => {
-        if (disposed || !current() || isSamplingTimeline()) return;
+        if (disposed || !current() || isSamplingTimeline() || state.liveRole === 'following' ||
+            previous.liveRole === 'following' || state.isRecordingMode || previous.isRecordingMode) return;
         let changed = false;
         for (const key of fields) {
             // The progress page also has a client edit gate. Its manual save
