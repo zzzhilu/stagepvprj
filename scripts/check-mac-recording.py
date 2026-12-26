@@ -84,6 +84,14 @@ script.textContent=`{
     for(const name of ['play','waiting','playing','ended','error']){
         video?.addEventListener(name,()=>event('source-'+name));
     }
+    video?.addEventListener('playing',()=>{
+        let n=0;
+        function clock(){
+            if(video.currentTime>0){event('first-tick');return}
+            if(++n<180 && !video.paused)requestAnimationFrame(clock)
+        }
+        clock();
+    },{once:true});
     const start=MediaRecorder.prototype.start;
     MediaRecorder.prototype.start=function(...args){
         result.mime=this.mimeType;

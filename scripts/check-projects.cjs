@@ -433,6 +433,37 @@ test('one video callback serves eight independent LED UV windows, seeks refresh 
     assert.equal(currentVideoTexture(),null);
     off();
 });
+test('a paused WebKit scrub commits one settled LED frame without re-seeking or waking old sources',async()=>{
+    const {connectVideo,currentVideoTexture}=require('../src/lib/stage-video.ts');
+    const make=()=>Object.assign(new EventTarget(),{readyState:4,paused:true,currentTime:0,seeking:false});
+    const wait=()=>new Promise(resolve=>setTimeout(resolve,195));
+    const seek=(v,t)=>{ v.currentTime=t; v.dispatchEvent(new Event('seeked')); };
+    const paused=make(), regular=make();
+    let wakes=0;
+    const off=connectVideo(paused,()=>wakes++,true);
+    try {
+        for(const n of [8,7,3,0])seek(paused,n);
+        const before=wakes, master=currentVideoTexture(), version=master.version;
+        await wait();
+        assert.equal(wakes,before+1);
+        assert.equal(master.version,version+1);
+        assert.equal(paused.currentTime,0);
+        seek(paused,1);
+        paused.paused=false;
+        const playing=wakes;
+        await wait();
+        assert.equal(wakes,playing);
+        paused.paused=true;
+        seek(paused,2);
+    } finally { off(); }
+    const normal=connectVideo(regular,()=>wakes++,false);
+    try {
+        seek(regular,1);
+        const calls=wakes;
+        await wait();
+        assert.equal(wakes,calls);
+    } finally { normal(); }
+});
 test('live follow waits for the intended decoder, seeks once, detaches and accounts for a loop',()=>{
     const {watchReadyVideo,livePosition,connectVideo}=require('../src/lib/stage-video.ts');
     const old=Object.assign(new EventTarget(),{readyState:2,currentTime:4});

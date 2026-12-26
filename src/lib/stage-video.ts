@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { isAppleWebKit } from './device';
 
 // Reuse Three's video callback to schedule a demand frame. Allocating another
 // callback per LED or sampling the decoder at monitor refresh would duplicate work.
@@ -63,7 +64,8 @@ export function livePosition(offset: number, playing: boolean, started: number |
     return playing ? time % duration : Math.min(time, duration);
 }
 
-export function connectVideo(video: HTMLVideoElement, invalidate: Listener) {
+export function connectVideo(video: HTMLVideoElement, invalidate: Listener,
+    webKit = typeof navigator !== 'undefined' && isAppleWebKit(navigator.userAgent)) {
     connected = video;
     let master: StageVideo | null = null;
     const callback: boolean = typeof video.requestVideoFrameCallback === 'function';
@@ -99,12 +101,25 @@ export function connectVideo(video: HTMLVideoElement, invalidate: Listener) {
     function catchUp() {
         if (callback && master && !video.paused && performance.now() - master.lastFrame > 250) refresh();
     }
+    // A paused Safari seek can report the new clock while the GPU still
+    // exposes the old decoded frame. Upload once more after it has settled.
+    // Coalesce scrubbing, and never start a loop or seek a second time.
+    let settled: ReturnType<typeof setTimeout> | undefined;
+    function seeked() {
+        refresh();
+        clearTimeout(settled);
+        if (!webKit || !video.paused || video.srcObject) return;
+        const time = video.currentTime;
+        settled = setTimeout(() => {
+            if (video.paused && !video.seeking && video.currentTime === time) refresh();
+        }, 135);
+    }
     video.addEventListener('timeupdate', catchUp);
     video.addEventListener('pause', refresh);
     video.addEventListener('loadeddata', refresh);
     video.addEventListener('canplay', refresh);
     video.addEventListener('playing', refresh);
-    video.addEventListener('seeked', refresh);
+    video.addEventListener('seeked', seeked);
     refresh();
     return () => {
         video.removeEventListener('timeupdate', catchUp);
@@ -112,7 +127,8 @@ export function connectVideo(video: HTMLVideoElement, invalidate: Listener) {
         video.removeEventListener('loadeddata', refresh);
         video.removeEventListener('canplay', refresh);
         video.removeEventListener('playing', refresh);
-        video.removeEventListener('seeked', refresh);
+        video.removeEventListener('seeked', seeked);
+        clearTimeout(settled);
         if (connected === video) {
             connected = null;
             source = null;

@@ -94,6 +94,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         document.title = '● ' + Math.floor(100 * video.currentTime / duration) + '% · StagePV 錄製';
     };
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let firstTick: ReturnType<typeof setTimeout> | undefined;
     function suspend() {
         if (!started || closed) return;
         if (recorder?.state === 'recording') recorder.pause();
@@ -221,7 +222,24 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         // sync when the recorder starts just before play().
         if (webKit) {
             timeout = setTimeout(sourceFailed, 30000);
-            video.addEventListener('playing', begin, { once: true, signal });
+            video.addEventListener('playing', () => {
+                // WebKit can dispatch playing at a frozen time of zero while
+                // the audio graph is warming up. Use the media clock, never
+                // a fixed trim: a clip may intentionally open in silence.
+                const startTime = performance.now();
+                const watchClock = () => {
+                    if (closed || started) return;
+                    if (document.hidden || !current()) { stop(abort()); return; }
+                    if (!audio?.track || video.currentTime > 0 || audio.hasSignal()) {
+                        begin();
+                    } else if (performance.now() - startTime > 30000) {
+                        sourceFailed();
+                    } else {
+                        firstTick = setTimeout(watchClock, 8);
+                    }
+                };
+                watchClock();
+            }, { once: true, signal });
         } else {
             begin();
             check();
@@ -243,6 +261,7 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
     } finally {
         events.abort();
         clearTimeout(timeout);
+        clearTimeout(firstTick);
         stopOnRoute();
         if (recorder && recorder.state !== 'inactive') recorder.stop();
         stream?.getTracks().forEach(track => track.stop());
