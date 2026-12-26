@@ -359,14 +359,23 @@ def snapshot(driver,state,native):
     try:
         with tempfile.TemporaryDirectory() as temp:
             raw=Path(temp)/'s.png'
-            bmp=Path(temp)/'s.bmp'
             if native:
                 if not mac_window(driver,raw):
                     return
             else:
                 raw.write_bytes(base64.b64decode(driver.call('/screenshot')))
-            subprocess.run(['sips','-s','format','bmp','--resampleWidth','320',str(raw),'--out',str(bmp)],
-                           stdout=subprocess.DEVNULL,timeout=20,check=True)
+            # A busy iOS runner can time out launching sips. Retry the
+            # original screenshot once, without sampling a different frame.
+            for attempt in range(2):
+                bmp=Path(temp)/f's-{attempt}.bmp'
+                try:
+                    subprocess.run(['sips','-s','format','bmp','--resampleWidth','320',str(raw),'--out',str(bmp)],
+                                   stdout=subprocess.DEVNULL,timeout=20,check=True)
+                    break
+                except (subprocess.TimeoutExpired,subprocess.CalledProcessError) as error:
+                    if attempt:
+                        raise
+                    trace('Screenshot retry',type(error).__name__)
             data=bmp.read_bytes()
         start=struct.unpack_from('<I',data,10)[0]
         w,h=struct.unpack_from('<ii',data,18)

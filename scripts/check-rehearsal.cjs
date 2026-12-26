@@ -17,7 +17,7 @@ for (const target of ['../src/lib/firebase.ts','../src/components/canvas/VideoMa
 const {driveStreamUrl, restoreDriveSource, resolveGDriveUrl} = require('../src/lib/gdrive-direct.ts');
 const {GET, OPTIONS} = require('../src/app/api/drive/stream/[fileId]/route.ts');
 const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/recording-shot.ts');
-const {captureWebKitMirror, driveWebKitCapture, syncWebKitFrame, firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
+const {syncWebKitFrame, firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
 const {livePosition, restorePausedFrame, consumePausedFrame} = require('../src/lib/stage-video.ts');
@@ -288,87 +288,6 @@ test('Safari can choose its MP4 profile without changing Chrome on Mac or the We
         global.MediaRecorder.isTypeSupported = type => type.startsWith('video/webm');
         assert.equal(recordingFormat(true,safari).ext,'webm');
     } finally { global.MediaRecorder = original; global.HTMLCanvasElement = canvas; }
-});
-
-test('Safari only forces a recording frame when animation callbacks stall in a responsive visible tab', () => {
-    const names = ['requestAnimationFrame','cancelAnimationFrame','performance','setInterval','clearInterval','document'];
-    const before = names.map(k=>Object.getOwnPropertyDescriptor(global,k));
-    try {
-        let time=0, pending=null, tick, normal=0;
-        const drawn=[];
-        global.document={hidden:false};
-        global.performance={now:()=>time};
-        global.requestAnimationFrame=cb=>{assert.equal(pending,null);pending=cb;return 0};
-        global.cancelAnimationFrame=id=>{assert.equal(id,0);pending=null};
-        global.setInterval=(cb,ms)=>{assert.equal(ms,1000/30);tick=cb;return 42};
-        global.clearInterval=id=>{assert.equal(id,42);tick=null};
-        const release=driveWebKitCapture(()=>normal++,t=>drawn.push(t));
-        const advance=(gap=34)=>{time+=gap;tick()};
-        const paint=()=>{const next=pending;pending=null;next()};
-        for(let i=0;i<20;i++){advance();paint()}
-        assert.equal(normal,20);assert.equal(drawn.length,0);
-        for(let i=0;i<30;i++)advance();
-        assert.equal(drawn.length,23);
-        paint();advance();paint();advance();paint();
-        assert.equal(drawn.length,24);
-        for(let i=0;i<12;i++)advance(560);
-        assert.equal(drawn.length,24);
-        global.document.hidden=true;
-        for(let i=0;i<10;i++)advance();
-        const quiet=normal;
-        advance();
-        assert.equal(normal,quiet);assert.equal(drawn.length,24);
-        global.document.hidden=false;advance();paint();
-        assert.equal(normal,quiet+1);
-        advance();release();
-        assert.equal(pending,null);assert.equal(tick,null);
-    } finally {
-        names.forEach((name,i)=>before[i]?Object.defineProperty(global,name,before[i]):delete global[name]);
-    }
-});
-
-test('A stalled Safari capture can copy the final stage without rescaling, leaking a stream or recording a hidden tab', () => {
-    const names = ['document','setInterval','clearInterval'];
-    const before = names.map(k=>Object.getOwnPropertyDescriptor(global,k));
-    try {
-        let tick=null,stops=0,shots=0,frames=0,errors=0;
-        const gl={RGBA:10,UNSIGNED_BYTE:20,isContextLost:()=>false,
-            readPixels(x,y,w,h,a,b,bytes){
-                assert.deepEqual([x,y,w,h,a,b],[0,0,2,3,10,20]);
-                bytes.set([1,2,3,4,5,6,7,8, 9,10,11,12,13,14,15,16, 17,18,19,20,21,22,23,24]);
-            }};
-        const canvas={width:2,height:3,isConnected:true,getContext(type){assert.equal(type,'webgl2');return gl}};
-        const stream={getVideoTracks:()=>[{requestFrame:()=>shots++,stop:()=>stops++}]};
-        const mirror={
-            getContext(type){assert.equal(type,'2d');return {
-                createImageData(w,h){assert.equal(w*h,6);return {data:new Uint8ClampedArray(w*h*4)}},
-                putImageData(pixels,x,y){
-                    assert.equal(x+y,0);
-                    assert.deepEqual([...pixels.data],[17,18,19,20,21,22,23,24, 9,10,11,12,13,14,15,16, 1,2,3,4,5,6,7,8]);
-                    assert.equal(mirror.width,canvas.width);assert.equal(mirror.height,canvas.height);frames++;
-            }}},
-            captureStream(fps){assert.equal(fps,30);return stream},
-        };
-        global.document={hidden:false,createElement(type){assert.equal(type,'canvas');return mirror}};
-        global.setInterval=(cb,ms)=>{assert.equal(ms,1000/30);tick=cb;return 15};
-        global.clearInterval=id=>{assert.equal(id,15);tick=null};
-        const job=new AbortController();
-        const out=captureWebKitMirror(canvas,job.signal,()=>errors++);
-        assert.equal(out,stream);assert.equal(frames,1);
-        tick();assert.equal(shots,1);assert.equal(frames,2);
-        global.document.hidden=true;
-        tick();assert.equal(shots,1);assert.equal(frames,2);
-        global.document.hidden=false;
-        canvas.width=1280;tick();assert.equal(errors,1);assert.equal(frames,2);
-        job.abort();
-        assert.equal(tick,null);assert.equal(stops,1);
-        assert.equal(mirror.width,1);assert.equal(mirror.height,1);
-        assert.equal(canvas.width,1280);assert.equal(canvas.height,3);
-        const aborted=captureWebKitMirror(canvas,job.signal,()=>errors++);
-        assert.equal(aborted,undefined);assert.equal(tick,null);
-    } finally {
-        names.forEach((name,i)=>before[i]?Object.defineProperty(global,name,before[i]):delete global[name]);
-    }
 });
 
 test('WebKit ignores a paused frame-zero echo and cancels its one-shot movie observer', () => {

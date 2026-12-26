@@ -9,8 +9,6 @@ import { useStore } from '@/store/useStore';
 import { setCanvasRef } from '@/components/client/VideoControls';
 import { isAppleWebKit, isMobileDevice } from '@/lib/device';
 import { useCanvasRecovery, WebKitCanvasSync } from './WebKitCanvasSync';
-import { currentVideoTexture } from '@/lib/stage-video';
-import { driveWebKitCapture } from '@/lib/webkit-frame';
 
 function LoadingFallback() {
     return (
@@ -26,7 +24,6 @@ function LoadingFallback() {
 // 精簡模式 60fps 鎖幀:frameloop 維持 demand,由此驅動器以固定 60Hz invalidate——
 // 穩定 60fps 且高刷新率螢幕(144Hz)不會超跑浪費。
 function FrameDriver({ active, webkitTake }: { active: boolean; webkitTake: boolean }) {
-    const getRoot = useThree((state) => state.get);
     const invalidate = useThree((state) => state.invalidate);
     const liteMode = useStore((state) => state.liteMode);
     useEffect(() => {
@@ -34,18 +31,9 @@ function FrameDriver({ active, webkitTake }: { active: boolean; webkitTake: bool
         // The recorder asks for 30 fps. Video callbacks and controls can
         // also request frames. Avoid a parallel full-refresh-rate render
         // loop when WebKit is copying and encoding the same surface.
-        if (webkitTake) return driveWebKitCapture(invalidate, timestamp => {
-            const { advance, gl } = getRoot();
-            if (!gl.domElement.isConnected || gl.getContext().isContextLost()) return;
-            // The decoder can outrun both rAF and its video frame callbacks.
-            // Use the same texture, camera and effects as a normal stage draw.
-            const texture = currentVideoTexture();
-            if (texture && !texture.image.paused && texture.image.readyState >= 2) texture.needsUpdate = true;
-            advance(timestamp, false);
-        });
-        const id = setInterval(() => invalidate(), 1000 / 60);
+        const id = setInterval(() => invalidate(), 1000 / (webkitTake ? 30 : 60));
         return () => clearInterval(id);
-    }, [liteMode, webkitTake, active, invalidate, getRoot]);
+    }, [liteMode, webkitTake, active, invalidate]);
     return null;
 }
 
