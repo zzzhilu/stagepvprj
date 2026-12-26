@@ -7,12 +7,15 @@ permissions:
   contents: read
 jobs:
   public-demo:
-    if: github.event.before == 'b6456867d4d27cf198b174c2df1e5415ab65e5c7' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == '0893fcd335a2cee54fcc59e97efa9acad51f7b43' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
         include:
           - { platform: mac, host: macos-15 }
+          - { platform: mac, host: macos-26 }
+          - { platform: iPhone, host: macos-15 }
+          - { platform: iPhone, host: macos-26 }
           - { platform: iPad, host: macos-15 }
     runs-on: ${{ matrix.host }}
     timeout-minutes: 26
@@ -25,5 +28,7 @@ jobs:
         run: |
           sudo safaridriver --enable
           safaridriver --version
-          swift -e 'import Metal; print("Metal device", MTLCreateSystemDefaultDevice()?.name ?? "none")'
-          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --draft
+          if [[ "${{ matrix.platform }}" == "mac" ]]; then
+            swift -e 'import Metal; print("Metal device", MTLCreateSystemDefaultDevice()?.name ?? "none")'
+          fi
+          python3 -u scripts/check-apple-safari.py "${{ matrix.platform }}" --draft --extended

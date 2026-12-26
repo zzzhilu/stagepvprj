@@ -1,12 +1,14 @@
 """One-off Apple Safari acceptance test for public StagePV examples only.
 
-Run on macOS with Remote Automation enabled. No accounts, credentials, project
-documents, cookies from a normal browsing session or captured images are used.
-The stdout report only contains numeric measurements and test outcomes.
+Run on macOS with Remote Automation enabled. No customer accounts, project
+documents or cookies from a normal browsing session are used. Images of the
+public examples are measured in temporary storage and never exported.
+The stdout report only contains measurements and test outcomes.
 """
 import argparse
 import base64
 import json
+import os
 import socket
 import subprocess
 import struct
@@ -49,12 +51,18 @@ info.glError = gl.getError();
 const rect=canvas.getBoundingClientRect();
 info.viewport=[rect.left/innerWidth,rect.top/innerHeight,rect.width/innerWidth,rect.height/innerHeight];
 test.width=64; test.height=40;
-const ctx = test.getContext('2d');
+const ctx = test.getContext('2d',{willReadFrequently:true});
+let warm=0, cool=0;
+function color(r,g,b){
+    if(b>140 && b-r>68 && g>54) cool++;
+    if(r>140 && r-b>68 && g>44) warm++;
+}
 try {
     ctx.drawImage(canvas,0,0,64,40);
     const a=ctx.getImageData(0,0,64,40).data;
     let lit=0, max=0, sum=0;
     for (let i=0; i<a.length; i+=4) {
+        color(a[i],a[i+1],a[i+2]);
         const v=Math.max(a[i],a[i+1],a[i+2]);
         sum+=v;max=Math.max(max,v);if(v>12)lit++;
     }
@@ -70,6 +78,7 @@ try {
             gl.readPixels(0,Math.floor(gl.drawingBufferHeight*(j+.5)/40),gl.drawingBufferWidth,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
             for(let i=0;i<64;i++){
                 const k=4*Math.floor(gl.drawingBufferWidth*(i+.5)/64);
+                color(row[k],row[k+1],row[k+2]);
                 const v=Math.max(row[k],row[k+1],row[k+2]);
                 sum+=v;max=Math.max(max,v);if (v>12)lit++;
             }
@@ -77,6 +86,8 @@ try {
         info.bright=lit;info.peak=max;info.total=sum;
     }catch(readError) { info.fallbackError=readError.name; }
 }
+info.gpuColors=[cool,warm];
+info.gpuTotal=info.total;
 return info;
 """
 
@@ -125,13 +136,36 @@ for (const aa of [false,true]) {
         state.magenta=read();
         state.glError=gl.getError();
         state.lost=gl.isContextLost();
-        const test=document.createElement('canvas').getContext('2d');
+        const test=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
         test.drawImage(c,0,0);
         state.copy=Array.from(test.getImageData(64,48,1,1).data);
     }catch(e){state.exception=e.name;}
     finally {c.remove();}
 }
 return result;
+"""
+
+# Full-window two-color test. Like the stage, it has a cool left half and
+# warm right half. Comparing raw reads with the screenshots also on an empty
+# tab distinguishes presentation problems from the application's shaders.
+COLOR_CARD = """
+document.body.style.margin='0';
+const canvas=document.createElement('canvas');
+canvas.width=640;
+canvas.height=400;
+canvas.dataset.engine='control';
+canvas.style.cssText='display:block;width:100vw;height:100vh';
+document.body.appendChild(canvas);
+const gl=canvas.getContext('webgl2',{preserveDrawingBuffer:true,alpha:false});
+if(!gl)return false;
+gl.clearColor(.05,.8,1,1);
+gl.clear(gl.COLOR_BUFFER_BIT);
+gl.enable(gl.SCISSOR_TEST);
+gl.scissor(320,0,320,400);
+gl.clearColor(1,.6,0,1);
+gl.clear(gl.COLOR_BUFFER_BIT);
+gl.disable(gl.SCISSOR_TEST);
+return true;
 """
 
 def trace(label, data):
@@ -143,6 +177,8 @@ class WebDriver:
             s.bind(('127.0.0.1', 0))
             port=s.getsockname()[1]
         self.base='http://localhost:' + str(port)
+        self.platform=platform
+        self.capture_window=None
         self.process=subprocess.Popen(['/usr/bin/safaridriver','-p',str(port)])
         self.session=None
         try:
@@ -268,17 +304,66 @@ def simulator_visual(device_id, draft):
                 if results[-2:]==[True,True]:
                     break
 
+def mac_window(driver, raw):
+    """On the disposable CI runner, isolate Safari's window (never the desktop).
+
+    SafariDriver's snapshot can omit the GPU layer. The window capture is a
+    separate signal. If the runner doesn't allow it, report the limitation.
+    """
+    if getattr(driver,'platform','')!='mac' or os.getenv('GITHUB_ACTIONS')!='true':
+        return False
+    if driver.capture_window is None:
+        driver.capture_window=0
+        query="""
+import CoreGraphics
+if let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID)
+    as? [[String: Any]] {
+    for info in windows {
+        guard info[kCGWindowOwnerName as String] as? String == "Safari",
+              info[kCGWindowLayer as String] as? Int == 0,
+              let id=info[kCGWindowNumber as String] as? Int else {continue}
+        print(id)
+        break
+    }
+}
+"""
+        result=subprocess.run(['swift','-e',query],stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                              text=True,timeout=80)
+        if result.stdout.strip().isdigit():
+            driver.capture_window=int(result.stdout.strip())
+        else:
+            trace('Window capture unavailable','No visible Safari window')
+    if not driver.capture_window:
+        return False
+    capture=subprocess.run(['screencapture','-x','-o','-l',str(driver.capture_window),str(raw)],
+                           stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=15)
+    if capture.returncode or not raw.is_file():
+        driver.capture_window=0
+        trace('Window capture unavailable','The system could not capture this Safari window')
+        return False
+    return True
+
 def scene_pixels(driver):
     # Safari's isolated WebDriver world may reject drawImage on a page-owned
     # WebGL canvas. Check the composited screenshot independently.
     state=driver.js(SAMPLE)
     if not (state.get('canvas') and state.get('webgl')):
         return state
+    snapshot(driver,state,False)
+    if getattr(driver,'platform','')=='mac':
+        snapshot(driver,state,True)
+    return state
+
+def snapshot(driver,state,native):
     try:
         with tempfile.TemporaryDirectory() as temp:
             raw=Path(temp)/'s.png'
             bmp=Path(temp)/'s.bmp'
-            raw.write_bytes(base64.b64decode(driver.call('/screenshot')))
+            if native:
+                if not mac_window(driver,raw):
+                    return
+            else:
+                raw.write_bytes(base64.b64decode(driver.call('/screenshot')))
             subprocess.run(['sips','-s','format','bmp','--resampleWidth','320',str(raw),'--out',str(bmp)],
                            stdout=subprocess.DEVNULL,timeout=20,check=True)
             data=bmp.read_bytes()
@@ -288,6 +373,14 @@ def scene_pixels(driver):
         if w!=320 or bpp not in (3,4):
             raise RuntimeError('Unknown screenshot format')
         x,y,width,height=state['viewport']
+        if native:
+            # The macOS window includes the toolbar above the content.
+            viewport_height=w*state['css'][1]/state['css'][0]
+            if not .55*abs(h)<viewport_height<=abs(h)+2:
+                trace('Window capture unavailable','Unexpected Safari window bounds')
+                return
+            y=(abs(h)-viewport_height+y*viewport_height)/abs(h)
+            height=height*viewport_height/abs(h)
         samples=[]
         center=[]
         warm=cool=0
@@ -310,16 +403,79 @@ def scene_pixels(driver):
                 if 14<=i<50 and 13<=j<27:
                     center.append(max(r,g,b))
         if samples:
+            if native:
+                state.update(macVisible=[cool,warm],macTotal=sum(samples),
+                             macCenterLevels=len(set(center)),macCenterPeak=max(center,default=0))
+                return
             state.update(visible=[cool,warm],screenTotal=sum(samples),visibleSamples=len(samples),
                          levels=len(set(samples)),centerLevels=len(set(center)),
                          centerPeak=max(center,default=0))
-            if state.get('readError') or not state.get('total'):
+            if not state.get('total'):
                 state.update(total=sum(samples),peak=max(samples),bright=sum(v>12 for v in samples))
     except Exception as error:
         trace('Screenshot error',str(error)[:150])
-    return state
+
+def visible_led(state):
+    return any(min(state.get(key,[0]))>=3 for key in ('visible','macVisible'))
+
+def visible_plot(state):
+    return (state.get('centerLevels',0)>=12 and state.get('centerPeak',0)>=60) or (
+            state.get('macCenterLevels',0)>=12 and state.get('macCenterPeak',0)>=60)
+
+def device_page(driver):
+    driver.call('/url',{'url':HOST+'/safari-check.html'})
+    driver.js("""document.querySelector('#start').click()""")
+    for _ in range(105):
+        time.sleep(1)
+        status=driver.js("""
+            return {pending:document.querySelector('#start').disabled,
+                    checks:Array.from(document.querySelectorAll('li b'),el=>el.dataset.state),
+                    verification:!document.querySelector('#verify').hidden,
+                    overflow:document.documentElement.scrollWidth>innerWidth+1}
+        """)
+        if not status['pending']:
+            trace('Device check',status)
+            if status['checks']!=['good']*5 or not status['verification'] or status['overflow']:
+                raise RuntimeError('The on-device diagnostics did not pass')
+            return
+    raise RuntimeError('The on-device check did not finish')
+
+def quick_preview(driver):
+    driver.call('/url',{'url':HOST+'/v2?venue=tmc'})
+    for _ in range(16):
+        time.sleep(2)
+        state=driver.js("""
+            const canvas=document.querySelector('section canvas');
+            const name=document.querySelector('header small')?.innerText;
+            if (!canvas||!['WebGL 2','WebGPU'].includes(name)) return null;
+            const rect=canvas.getBoundingClientRect();
+            return {backend:name,css:[innerWidth,innerHeight],
+                viewport:[rect.left/innerWidth,rect.top/innerHeight,rect.width/innerWidth,rect.height/innerHeight],
+                error:!!document.querySelector('main [role=alert]')};
+        """)
+        if not state:
+            continue
+        snapshot(driver,state,False)
+        snapshot(driver,state,True)
+        if visible_plot(state):
+            break
+    trace('Quick preview',state)
+    if not state or not visible_plot(state) or state['error']:
+        raise RuntimeError('Could not verify the fast venue preview')
+    driver.js("""[...document.querySelectorAll('button')].find(el=>el.textContent==='熄屏').click()""")
+    time.sleep(1.7)
+    dark={k:state[k] for k in ['backend','css','viewport']}
+    snapshot(driver,dark,False)
+    snapshot(driver,dark,True)
+    trace('Quick blackout',dark)
+    if not any(dark.get(k,1e12)<state.get(k,0)*.9 for k in ['macTotal','screenTotal']):
+        raise RuntimeError('Quick preview LED did not turn off')
 
 def sample(driver, path):
+    if path=='/safari-check.html':
+        return device_page(driver)
+    if path=='/v2':
+        return quick_preview(driver)
     driver.call('/url',{'url':HOST+path})
     first=time.monotonic()
     while True:
@@ -331,18 +487,18 @@ def sample(driver, path):
             for _ in range(8):
                 time.sleep(2)
                 state=scene_pixels(driver)
-                if state.get('centerLevels',0)>=12 and state.get('centerPeak',0)>=60:
+                if visible_plot(state):
                     break
             trace('Plot controls',state)
             if state['error'] or state['overflow']:
                 raise RuntimeError('Placement interface error')
-            if state.get('centerLevels',0)<12 or state.get('centerPeak',0)<60:
+            if not visible_plot(state):
                 raise RuntimeError('Could not verify a rendered plot in the screenshot')
             return
         if state.get('webgl') and (state.get('peak',0)>40 or elapsed>5):
             time.sleep(2)
             state=scene_pixels(driver)
-            if state.get('visible') and min(state['visible'])<3 and time.monotonic()-first<28:
+            if not visible_led(state) and time.monotonic()-first<28:
                 continue
             break
         if time.monotonic()-first>42:
@@ -353,7 +509,7 @@ def sample(driver, path):
     # check as a successful frame test.
     frame_ok=(state['canvas'] and state.get('webgl') and state.get('bright',0)>20
               and not state['error'] and not state['overflow']
-              and min(state.get('visible',[0]))>=3)
+              and visible_led(state))
     if path.startswith('/v2/client'):
         if state['cues']==0:
             driver.js("""document.querySelector('.stage-views [title="展開面板"]')?.click()""")
@@ -405,6 +561,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('platform',choices=['mac','iPhone','iPad'])
     parser.add_argument('--draft',action='store_true')
+    parser.add_argument('--extended',action='store_true',help='Include fast venue preview and device check')
     opts=parser.parse_args()
     if opts.draft:
         # A release may still be building when this one-off check is launched.
@@ -439,11 +596,16 @@ if __name__=='__main__':
             try:
                 driver.call('/url',{'url':'about:blank'})
                 trace('WebGL baseline',driver.js(GL_CONTROL))
+                if driver.js(COLOR_CARD):
+                    time.sleep(1.5)
+                    trace('Color card',scene_pixels(driver))
             except Exception as exc:
                 trace('Blank tab unavailable',str(exc)[:125])
         routes=['/v2/client','/v2/plot?ensemble=orchestra']
         if opts.draft:
             routes.append('/v2/design')
+        if opts.extended:
+            routes.extend(['/v2','/safari-check.html'])
         failures=0
         for route in routes:
             try:
