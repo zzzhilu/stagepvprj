@@ -65,9 +65,14 @@ OBSERVE = """
 const script=document.createElement('script');
 script.textContent=`{
     const c=document.querySelector('canvas[data-engine]'),root=document.documentElement;
+    const now=performance.now(),video=document.querySelector('video');
     const result={chunks:0,bytes:0,events:[]};
     function mark(){root.dataset.capture=JSON.stringify(result)}
-    function event(name){if(result.events.length<16)result.events.push(name);mark()}
+    function event(name){
+        if(result.events.length<32)result.events.push([name,Math.round(performance.now()-now),
+            Math.round((video?.currentTime||0)*1000)]);
+        mark()
+    }
     const size=()=>event((root.dataset.stageTake||'ready')+' '+c.width+'x'+c.height);
     result.aa=c.getContext('webgl2')?.getContextAttributes()?.antialias;
     const observer=new MutationObserver(size);
@@ -75,7 +80,10 @@ script.textContent=`{
     observer.observe(root,{attributes:true,attributeFilter:['data-stage-take']});
     size();
     c.addEventListener('webglcontextlost',()=>event('context-lost'));
-    document.querySelector('video')?.addEventListener('error',()=>event('source-error'));
+    c.addEventListener('webglcontextrestored',()=>event('context-restored'));
+    for(const name of ['play','waiting','playing','ended','error']){
+        video?.addEventListener(name,()=>event('source-'+name));
+    }
     const start=MediaRecorder.prototype.start;
     MediaRecorder.prototype.start=function(...args){
         result.mime=this.mimeType;

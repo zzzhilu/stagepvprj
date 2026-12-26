@@ -1,3 +1,12 @@
+const releasing = new WeakMap<HTMLCanvasElement, number>();
+
+// After captureStream stops, WebKit may still be releasing a shared surface.
+// Let the first resize draw through WebGL alone. Do not move those pixels to
+// a second canvas as the browser switches back to the client view.
+export function releaseWebKitCapture(canvas: HTMLCanvasElement) {
+    releasing.set(canvas, performance.now() + 800);
+}
+
 // A WebKit canvas may present a blank layer after its backing store has
 // changed, even though WebGL has rendered a complete frame. Schedule one
 // transfer when the resize settles. Keep it outside the render loop.
@@ -12,9 +21,10 @@ export function syncWebKitFrame(canvas: HTMLCanvasElement, render: () => void) {
             if (document.hidden || !canvas.isConnected || !canvas.width || !canvas.height) return;
             // Recording continuously draws the stage. Avoid an extra read
             // back through the 2D compositor at the same time as WebKit is
-            // allocating its canvas-capture buffers. The normal resize on
-            // exit still refreshes a paused frame.
-            if (document.documentElement.dataset.stageTake) {
+            // allocating or releasing its canvas-capture buffers.
+            const until = releasing.get(canvas);
+            if (until !== undefined) releasing.delete(canvas);
+            if (document.documentElement.dataset.stageTake || (until !== undefined && performance.now() < until)) {
                 render();
                 return;
             }

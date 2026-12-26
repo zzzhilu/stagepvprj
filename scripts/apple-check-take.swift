@@ -37,6 +37,7 @@ func measure(_ asset: AVAsset, _ track: AVAssetTrack) throws -> [String: Double]
     var span = 0.0
     var silent = 0.0
     var flat = 0.0
+    var leading = 0.0
     var count = 0
     var windows: [Double] = []
     while let buffer = pcm.copyNextSampleBuffer() {
@@ -57,6 +58,7 @@ func measure(_ asset: AVAsset, _ track: AVAssetTrack) throws -> [String: Double]
             if samples[i] < -80 { high = false }
             if samples[i] > 80 {
                 audible = true
+                if crossings == 0 { leading = silent }
                 flat = max(flat, silent)
                 silent = 0
                 if !high { crossings += 1; count += 1 }
@@ -75,7 +77,8 @@ func measure(_ asset: AVAsset, _ track: AVAssetTrack) throws -> [String: Double]
     windows.sort()
     return ["loud": active, "overall": Double(crossings) / max(0.001, active),
             "frequency": windows.isEmpty ? 0.0 : windows[windows.count / 2],
-            "maxGap": max(flat, silent), "windows": Double(windows.count),
+            "maxGap": max(flat, silent), "leading": leading, "trailing": silent,
+            "windows": Double(windows.count),
             "toneWindows": Double(windows.filter { $0 > 612 && $0 < 628 }.count)]
 }
 

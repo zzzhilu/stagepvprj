@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { useRecorder } from '@/hooks/useRecorder';
+import { isAppleWebKit } from '@/lib/device';
 import { downloadRecording, filePicker, recordingFormat, type RecordedFile } from '@/lib/recording-file';
 import type { RecordingHeight } from '@/lib/recording-shot';
 import css from './recording.module.css';
@@ -31,6 +32,7 @@ export default function RecordingDialog({ getCanvas, onDismiss }: {
     const dialog = useRef<HTMLDialogElement>(null);
     const { startRecording } = useRecorder();
     const format = recordingFormat(!silent);
+    const webKit = typeof navigator !== 'undefined' && isAppleWebKit(navigator.userAgent);
     const available = !!(ready && format && duration > 0 && Number.isFinite(duration));
     const estimated = Math.ceil(duration * ((height === 1080 ? 8.5 : 4.5) + (silent ? 0 : .16)) / 8);
     useEffect(() => {
@@ -66,10 +68,11 @@ export default function RecordingDialog({ getCanvas, onDismiss }: {
             </header>
             {file ? <>
                 <p className={css.filename}>{file.name}</p>
-                <p className={css.metadata}>{file.early ? '已提前結束' : '全片'}　{timecode(file.seconds)}　{file.size >= 100000
+                <p className={css.metadata}>{file.early ? '已提前結束' : '來源全片'}　{timecode(file.seconds)}　{file.size >= 100000
                     ? (file.size/1e6).toFixed(1) + ' MB' : Math.ceil(file.size/1000) + ' KB'}</p>
                 <p className={css.help}>{file.hasAudio ? '已加入影片音軌。' : silent ? '這次輸出只有畫面。' : '未偵測到原音，請確認來源音軌。'}
                     {file.blob ? '已送出下載。如果瀏覽器沒有開始下載，請按下方按鈕。' : '已寫入選定的檔案。'}</p>
+                {webKit && <p className={css.warning}>請用播放器核對成品的片長與聲音。若有落差，可改用桌面 Chrome 或 Edge 錄製。</p>}
                 <footer>
                     {file.blob && <button type="button" onClick={() => downloadRecording(file)}>再次下載</button>}
                     <button type="button" className={css.primary} onClick={onDismiss}>完成</button>
@@ -103,6 +106,7 @@ export default function RecordingDialog({ getCanvas, onDismiss }: {
                 </div>
                 <p className={css.help}>從頭播放，片尾自動儲存。介面和游標會隱藏，可用滑鼠拖曳、平移、縮放。切到背景會暫停。</p>
                 <p className={css.keys}><kbd>Esc</kbd> 提前儲存 <kbd>Shift + Esc</kbd> 取消</p>
+                {webKit && <p className={css.warning}>Safari 錄製的片長偶有落差。建議先試錄一小段，確認片頭、片尾和聲音。</p>}
                 {(live === 'following' || live === 'broadcasting') && <p className={css.warning}>
                     {live === 'following' ? '錄製時會暫離跟隨，結束後自動接回。' : '正在直播，跟隨者也會從片頭同步播放，鏡位維持獨立。'}
                 </p>}

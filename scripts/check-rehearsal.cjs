@@ -17,7 +17,7 @@ for (const target of ['../src/lib/firebase.ts','../src/components/canvas/VideoMa
 const {driveStreamUrl, restoreDriveSource, resolveGDriveUrl} = require('../src/lib/gdrive-direct.ts');
 const {GET, OPTIONS} = require('../src/app/api/drive/stream/[fileId]/route.ts');
 const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/recording-shot.ts');
-const {syncWebKitFrame} = require('../src/lib/webkit-frame.ts');
+const {syncWebKitFrame, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
 const {livePosition} = require('../src/lib/stage-video.ts');
@@ -257,9 +257,14 @@ test('WebKit avoids a competing 2D copy while recording but repaints a paused fr
         await settle();
         assert.deepEqual([copies,renders],[0,2]);
         delete dataset.stageTake;
+        releaseWebKitCapture(frame);
         resize();resize();
         await settle();
-        assert.deepEqual([copies,renders],[1,3]);
+        assert.deepEqual([copies,renders],[0,3]);
+        // The next normal resize still gets its one compositor refresh.
+        resize();
+        await settle();
+        assert.deepEqual([copies,renders],[1,4]);
     } finally {
         cleanup?.();
         for(const [key,desc] of saved) {

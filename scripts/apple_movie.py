@@ -325,7 +325,7 @@ def check_recording(driver, host, trace, tone=False, defer_playback=False):
         if not during and s.get('state')=='recording':
             during=s
             trace('Movie capture',s)
-        if s.get('output') or s.get('issue'):
+        if s.get('issue') or (s.get('output') and not s.get('hidden') and not s.get('state')):
             break
     trace('Movie film',s)
     output=s.get('output') or {}

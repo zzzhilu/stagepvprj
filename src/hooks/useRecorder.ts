@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { getTimelineVideo } from '@/components/canvas/VideoManager';
 import { useStore, cancelRigAnimation, applyTimelineFrame } from '@/store/useStore';
 import { stageSessionId } from '@/lib/stage-project';
+import { isAppleWebKit } from '@/lib/device';
+import { releaseWebKitCapture } from '@/lib/webkit-frame';
 import { connectMovieAudio, type MovieAudio } from '@/lib/recording-audio';
 import { recordingShot, stageCamera, type RecordingHeight } from '@/lib/recording-shot';
 import { recordingFormat, recordingName, recordingSink, type RecordedFile } from '@/lib/recording-file';
@@ -21,6 +23,7 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 
 async function record(options: TakeOptions, action: AbortSignal): Promise<RecordedFile> {
     const { canvas, height } = options;
+    const webKit = isAppleWebKit(navigator.userAgent);
     const state = useStore.getState();
     const clip = state.contentTextures.find(t => t.id === state.activeContentId);
     const video = clip && getTimelineVideo(clip.id, clip.file_path);
@@ -171,6 +174,14 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         }
         check();
         stream = canvas.captureStream(30);
+        if (webKit) {
+            // Establish the capture surface on the paused opening frame.
+            // Attaching a new WebGL stream at play time can clip the start.
+            const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+            track?.requestFrame?.();
+            await delay(200);
+            check();
+        }
         if (audio?.track) {
             if (audio.track.readyState !== 'live') throw new Error('來源音軌中斷，請重新載入影片。');
             stream.addTrack(audio.track);
@@ -192,12 +203,32 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         video.addEventListener('timeupdate', lastFrame, { signal });
         video.addEventListener('ended', () => { complete = true; stop(); }, { once: true, signal });
         document.addEventListener('visibilitychange', visibility, { signal });
-        recorder.start(1000);
-        started = true;
-        doc.setAttribute('data-stage-take', 'recording');
+        const encoder = recorder;
+        const begin = () => {
+            if (closed || started) return;
+            if (document.hidden || !current()) { stop(abort()); return; }
+            try {
+                encoder.start(1000);
+                started = true;
+                doc.setAttribute('data-stage-take', 'recording');
+            } catch {
+                stop(new Error('瀏覽器無法開始錄製。請改用其他畫質或瀏覽器再試。'));
+            }
+        };
+        // On desktop Safari the decoder may not be advancing for hundreds
+        // of ms after play(), even when readyState is HAVE_ENOUGH_DATA.
+        // Keep that silence out of the take. Other engines are already in
+        // sync when the recorder starts just before play().
+        if (webKit) {
+            timeout = setTimeout(sourceFailed, 30000);
+            video.addEventListener('playing', begin, { once: true, signal });
+        } else {
+            begin();
+            check();
+        }
         state.setVideoPlaying(true);
         void video.play().catch(() => {
-            if (!document.hidden && !closed) stop(new Error('瀏覽器未允許影片播放。請先播放影片，再按錄製。'));
+            if ((!document.hidden || !started) && !closed) stop(new Error('瀏覽器未允許影片播放。請先播放影片，再按錄製。'));
         });
         await finished;
         if (error) throw error;
@@ -216,6 +247,12 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
         if (recorder && recorder.state !== 'inactive') recorder.stop();
         stream?.getTracks().forEach(track => track.stop());
         audio?.release();
+        if (webKit && stream && !document.hidden && canvas.isConnected) {
+            // Give the encoder time to release the original dimensions before
+            // react-three-fiber restores the viewport and pixel ratio.
+            await delay(160);
+            releaseWebKitCapture(canvas);
+        }
         if (armed) {
             doc.removeAttribute('data-stage-take');
             doc.style.removeProperty('--stage-movie-scale');

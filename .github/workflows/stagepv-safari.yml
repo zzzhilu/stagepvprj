@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   mac-recording:
-    if: github.event.before == 'b1fef597b84a6ed08f2b6535de6ca5ef20f8caa0' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == 'c80be2b79c1f3490f27c2be715594bb4d8af7342' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
