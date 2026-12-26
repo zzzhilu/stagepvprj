@@ -1,5 +1,40 @@
 const releasing = new WeakMap<HTMLCanvasElement, number>();
 
+// Some WebKit compositors present the WebGL display buffer only once per
+// second even while foreground timers and the media clock are running.
+// Only after that stall has been measured, capture an equally sized 2D
+// surface. The pixels still come from the fully composited stage.
+export function captureWebKitMirror(canvas: HTMLCanvasElement, signal: AbortSignal, failed: () => void) {
+    const mirror = document.createElement('canvas');
+    mirror.width = canvas.width;
+    mirror.height = canvas.height;
+    const context = mirror.getContext('2d', { alpha: false });
+    if (!context || signal.aborted) return;
+    context.drawImage(canvas, 0, 0);
+    const stream = mirror.captureStream(30);
+    const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+    if (!track) return;
+    const timer = window.setInterval(() => {
+        if (document.hidden || signal.aborted) return;
+        if (!canvas.isConnected || canvas.width !== mirror.width || canvas.height !== mirror.height) {
+            failed();
+            return;
+        }
+        try {
+            context.drawImage(canvas, 0, 0);
+            track.requestFrame?.();
+        } catch {
+            failed();
+        }
+    }, 1000 / 30);
+    signal.addEventListener('abort', () => {
+        window.clearInterval(timer);
+        track.stop();
+        mirror.width = mirror.height = 1;
+    }, { once: true });
+    return stream;
+}
+
 // A visible WebKit window can get one animation callback per second while
 // media and timers still run normally. Only in that case, ask the same R3F
 // root to draw at the recording cadence. Never catch up a backlog of frames.

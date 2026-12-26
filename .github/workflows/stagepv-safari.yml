@@ -7,11 +7,11 @@ permissions:
   contents: read
 jobs:
   mac-recording:
-    if: github.event.before == '74a2f01b41baa634a86a7b997d52636c3becbc2f' && github.repository == 'zzzhilu/stagepvprj'
+    if: github.event.before == '66d1571e52a8286148fa46c5b9e40ac1582193d8' && github.repository == 'zzzhilu/stagepvprj'
     strategy:
       fail-fast: false
       matrix:
-        host: [macos-15, macos-26]
+        host: [macos-15]
     runs-on: ${{ matrix.host }}
     timeout-minutes: 34
     steps:

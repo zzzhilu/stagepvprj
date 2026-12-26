@@ -120,6 +120,8 @@ script.textContent=`{
     const start=MediaRecorder.prototype.start;
     MediaRecorder.prototype.start=function(...args){
         result.mime=this.mimeType;
+        const output=this.stream.getVideoTracks()[0];
+        result.capture={direct:output?.canvas===c,manual:typeof output?.requestFrame==='function'};
         result.timeslice=args[0]??null;
         this.addEventListener('error',e=>event(e.error?.name||e.name||'error'));
         this.addEventListener('dataavailable',e=>{result.chunks++;result.bytes+=e.data.size;mark()});

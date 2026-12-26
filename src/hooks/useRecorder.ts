@@ -6,7 +6,7 @@ import { useStore, cancelRigAnimation, applyTimelineFrame } from '@/store/useSto
 import { stageSessionId } from '@/lib/stage-project';
 import { restorePausedFrame } from '@/lib/stage-video';
 import { isAppleWebKit } from '@/lib/device';
-import { firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture } from '@/lib/webkit-frame';
+import { captureWebKitMirror, firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture } from '@/lib/webkit-frame';
 import { connectMovieAudio, type MovieAudio } from '@/lib/recording-audio';
 import { recordingShot, stageCamera, type RecordingHeight } from '@/lib/recording-shot';
 import { recordingFormat, recordingName, recordingSink, type RecordedFile } from '@/lib/recording-file';
@@ -184,6 +184,18 @@ async function record(options: TakeOptions, action: AbortSignal): Promise<Record
             const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
             slowDrawing = await prepareWebKitCapture(track, action);
             check();
+            if (slowDrawing) {
+                const fail = () => stop(new Error('錄製畫面無法繼續更新，請改用其他瀏覽器重試。'));
+                try {
+                    const mirror = captureWebKitMirror(canvas, signal, fail);
+                    if (mirror) {
+                        stream.getTracks().forEach(t => t.stop());
+                        stream = mirror;
+                    }
+                } catch {
+                    // Keep the direct stream and the slow-frame warning.
+                }
+            }
         }
         if (audio?.track) {
             if (audio.track.readyState !== 'live') throw new Error('來源音軌中斷，請重新載入影片。');

@@ -17,7 +17,7 @@ for (const target of ['../src/lib/firebase.ts','../src/components/canvas/VideoMa
 const {driveStreamUrl, restoreDriveSource, resolveGDriveUrl} = require('../src/lib/gdrive-direct.ts');
 const {GET, OPTIONS} = require('../src/app/api/drive/stream/[fileId]/route.ts');
 const {recordingShot, registerStageCamera, stageCamera} = require('../src/lib/recording-shot.ts');
-const {driveWebKitCapture, syncWebKitFrame, firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
+const {captureWebKitMirror, driveWebKitCapture, syncWebKitFrame, firstMovingPicture, prepareWebKitCapture, releaseWebKitCapture} = require('../src/lib/webkit-frame.ts');
 const {recordingFormat, recordingName, recordingSink} = require('../src/lib/recording-file.ts');
 const {stageFrame, localDrive} = require('../src/lib/live-control.ts');
 const {livePosition, restorePausedFrame, consumePausedFrame} = require('../src/lib/stage-video.ts');
@@ -322,6 +322,42 @@ test('Safari only forces a recording frame when animation callbacks stall in a r
         assert.equal(normal,quiet+1);
         advance();release();
         assert.equal(pending,null);assert.equal(tick,null);
+    } finally {
+        names.forEach((name,i)=>before[i]?Object.defineProperty(global,name,before[i]):delete global[name]);
+    }
+});
+
+test('A stalled Safari capture can copy the final stage without rescaling, leaking a stream or recording a hidden tab', () => {
+    const names = ['document','setInterval','clearInterval'];
+    const before = names.map(k=>Object.getOwnPropertyDescriptor(global,k));
+    try {
+        let tick=null,stops=0,shots=0,frames=0,errors=0;
+        const canvas={width:1920,height:1080,isConnected:true};
+        const stream={getVideoTracks:()=>[{requestFrame:()=>shots++,stop:()=>stops++}]};
+        const mirror={
+            getContext(type){assert.equal(type,'2d');return {drawImage(el,x,y){
+                assert.equal(el,canvas);assert.equal(x+y,0);
+                assert.equal(mirror.width,canvas.width);assert.equal(mirror.height,canvas.height);frames++;
+            }}},
+            captureStream(fps){assert.equal(fps,30);return stream},
+        };
+        global.document={hidden:false,createElement(type){assert.equal(type,'canvas');return mirror}};
+        global.setInterval=(cb,ms)=>{assert.equal(ms,1000/30);tick=cb;return 15};
+        global.clearInterval=id=>{assert.equal(id,15);tick=null};
+        const job=new AbortController();
+        const out=captureWebKitMirror(canvas,job.signal,()=>errors++);
+        assert.equal(out,stream);assert.equal(frames,1);
+        tick();assert.equal(shots,1);assert.equal(frames,2);
+        global.document.hidden=true;
+        tick();assert.equal(shots,1);assert.equal(frames,2);
+        global.document.hidden=false;
+        canvas.width=1280;tick();assert.equal(errors,1);assert.equal(frames,2);
+        job.abort();
+        assert.equal(tick,null);assert.equal(stops,1);
+        assert.equal(mirror.width,1);assert.equal(mirror.height,1);
+        assert.equal(canvas.width,1280);assert.equal(canvas.height,1080);
+        const aborted=captureWebKitMirror(canvas,job.signal,()=>errors++);
+        assert.equal(aborted,undefined);assert.equal(tick,null);
     } finally {
         names.forEach((name,i)=>before[i]?Object.defineProperty(global,name,before[i]):delete global[name]);
     }
